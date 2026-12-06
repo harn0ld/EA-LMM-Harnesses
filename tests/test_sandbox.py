@@ -136,3 +136,21 @@ def test_to_context_truncates_long_output():
 
 def test_to_context_no_output():
     assert run_python("x = 1").to_context() == "(no output)"
+
+
+def test_data_dirs_are_denied_even_outside_the_project(tmp_path, monkeypatch):
+    """Gold answers (raw data, splits) stay unreadable, also via EA_LMM_RAW_DIR."""
+    from harness.sandbox import DEFAULT_RAW_DIR, SPLITS_DIR, _profile
+
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    (raw / "gold.jsonl").write_text("secret answer\n")
+    other = tmp_path / "other.txt"
+    other.write_text("readable\n")
+    monkeypatch.setenv("EA_LMM_RAW_DIR", str(raw))
+    profile = _profile(tmp_path / "work")
+    for d in (raw.resolve(), DEFAULT_RAW_DIR.resolve(), SPLITS_DIR.resolve()):
+        assert f'(deny file-read* (subpath "{d}"))' in profile
+    r = run_python(f"print(open({str(raw / 'gold.jsonl')!r}).read())")
+    assert r.stdout == "" and "PermissionError" in (r.exception or "")
+    assert run_python(f"print(open({str(other)!r}).read())").stdout.strip() == "readable"

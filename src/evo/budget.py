@@ -4,8 +4,11 @@ The user allows at most `ABSOLUTE_MAX_USD` ($30) of Claude API spend, ever,
 across every run, worktree and process. The account's own limit is higher,
 so this module enforces it:
 
-- One persistent, append-only JSONL ledger at a single shared path outside
-  the repository: `~/.ea-lmm/api_spend.jsonl`, or `$EA_LMM_SPEND_LEDGER`.
+- One persistent, append-only JSONL ledger at a single fixed path outside
+  the repository: `~/.ea-lmm/api_spend.jsonl`. There is deliberately no
+  environment variable, config key or CLI flag that points production code
+  at another ledger: choosing a fresh ledger would reset the $30 cap.
+  `SpendLedger(path=...)` exists for tests only (temporary ledgers).
 - Before every call, `BudgetGuard.reserve` takes an exclusive file lock,
   sums the ledger and refuses (raises `BudgetExceeded`) if
   spent + worst-case cost of this call would exceed the global cap or the
@@ -29,13 +32,13 @@ import threading
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator, Mapping
 
+from harness.util import utc_now
+
 ABSOLUTE_MAX_USD = 30.0
 DEFAULT_GLOBAL_CAP_USD = ABSOLUTE_MAX_USD
-LEDGER_ENV = "EA_LMM_SPEND_LEDGER"
 DEFAULT_LEDGER = Path("~/.ea-lmm/api_spend.jsonl")
 
 # --- prices ---------------------------------------------------------------------
@@ -118,13 +121,16 @@ def usage_tokens(usage: Any) -> dict[str, int]:
     }
 
 
+def prompt_tokens(usage: Any) -> int:
+    """All prompt-side tokens of a response: uncached input, cache writes and cache reads."""
+    t = usage if isinstance(usage, dict) and "cache_write_5m_tokens" in usage else usage_tokens(usage)
+    return t["input_tokens"] + t["cache_write_5m_tokens"] + t["cache_write_1h_tokens"] + t["cache_read_tokens"]
+
+
 def cost_usd(model: str, usage: Any) -> float:
     """Actual cost of one response from its usage."""
     t = usage_tokens(usage)
-    prompt = (
-        t["input_tokens"] + t["cache_write_5m_tokens"] + t["cache_write_1h_tokens"] + t["cache_read_tokens"]
-    )
-    p = model_price(model).card(prompt)
+    p = model_price(model).card(prompt_tokens(t))
     return (
         t["input_tokens"] * p.input
         + t["cache_write_5m_tokens"] * p.cache_write_5m
@@ -161,7 +167,8 @@ def worst_case_cost_usd(model: str, *, input_tokens: int, max_tokens: int) -> fl
 
 
 def default_ledger_path() -> Path:
-    return Path(os.environ.get(LEDGER_ENV) or DEFAULT_LEDGER).expanduser()
+    """The one production ledger. Not configurable (see the module docstring)."""
+    return DEFAULT_LEDGER.expanduser()
 
 
 class BudgetExceeded(RuntimeError):
@@ -178,7 +185,12 @@ class SpendSummary:
 
 
 class SpendLedger:
-    """Append-only JSONL ledger shared by every process (file lock)."""
+    """Append-only JSONL ledger shared by every process (file lock).
+
+    `path` is for tests only (a temporary ledger). Production code always uses
+    `SpendLedger()`, i.e. `default_ledger_path()`; never expose `path` through
+    a config file, environment variable or CLI flag.
+    """
 
     _thread_locks: dict[str, threading.Lock] = {}
     _thread_locks_guard = threading.Lock()
@@ -267,15 +279,11 @@ class SpendLedger:
 
 
 def total_spend(path: str | Path | None = None) -> float:
-    """Total Claude API spend recorded in the ledger (USD)."""
+    """Total Claude API spend recorded in the ledger (USD). `path`: tests only."""
     return SpendLedger(path).total()
 
 
 # --- guard ----------------------------------------------------------------------
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 @dataclass
@@ -304,7 +312,7 @@ class Reservation:
         with self.guard.ledger.locked():
             self.guard.ledger.append(
                 {
-                    "ts": _now(),
+                    "ts": utc_now(),
                     "kind": "settle",
                     "id": self.id,
                     "run_id": self.guard.run_id,
@@ -321,6 +329,7 @@ class BudgetGuard:
 
     `global_cap_usd` may be lowered but never raised above `ABSOLUTE_MAX_USD`.
     `run_cap_usd` (optional) limits spend recorded under `run_id`.
+    `ledger` is for tests only; production code leaves it None (the fixed ledger).
     """
 
     def __init__(
@@ -374,7 +383,7 @@ class BudgetGuard:
             rid = uuid.uuid4().hex
             self.ledger.append(
                 {
-                    "ts": _now(),
+                    "ts": utc_now(),
                     "kind": "reserve",
                     "id": rid,
                     "run_id": self.run_id,
@@ -396,10 +405,9 @@ class BudgetGuard:
 def main(argv: list[str] | None = None) -> int:
     import argparse
 
-    ap = argparse.ArgumentParser(description="Print the Claude API spend recorded in the ledger.")
-    ap.add_argument("--ledger", help=f"ledger path (default: ${LEDGER_ENV} or {DEFAULT_LEDGER})")
-    args = ap.parse_args(argv)
-    ledger = SpendLedger(args.ledger)
+    ap = argparse.ArgumentParser(description=f"Print the Claude API spend recorded in {DEFAULT_LEDGER}.")
+    ap.parse_args(argv)
+    ledger = SpendLedger()
     s = ledger.summary()
     print(f"ledger:   {ledger.path}")
     print(f"total:    ${s.total_usd:.4f} of ${ABSOLUTE_MAX_USD:.2f} cap "

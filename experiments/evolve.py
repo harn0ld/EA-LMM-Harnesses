@@ -6,7 +6,9 @@
 
 Real Ollama calls (executor) and, if LLM operators have a non-zero probability,
 real Claude API calls (mutator). The Claude spend is capped per run
-(`claude.run_cap_usd`, default $3) and globally ($30, `evo.budget`).
+(`claude.run_cap_usd`, default $3) and globally ($30, `evo.budget`). The global
+cap is tracked in one fixed ledger (`~/.ea-lmm/api_spend.jsonl`); no config key
+or environment variable can point a run at another ledger.
 
 Writes to results/evolve/<run_id>/:
   config.yaml          the resolved config
@@ -30,27 +32,32 @@ from typing import Any
 import yaml
 
 from eval import load_split
+from evo.claude import ClaudeConfig
 from evo.nsga2 import NSGA2, Evaluator, NSGA2Config, plot_fitness
+from harness import util
 from harness.baselines import load_all
 from harness.calllog import CallLogger
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_RUN_CAP_USD = 3.0
 
 DEFAULTS: dict[str, Any] = {
     "name": "evolve",
     "model": "qwen3:1.7b",
     "dataset": "gsm_hard",
     "out_dir": "results/evolve",
-    "claude": {"model": None, "run_cap_usd": DEFAULT_RUN_CAP_USD, "max_tokens": 4096, "max_attempts": 3},
+    "claude": {},  # see evo.claude.ClaudeConfig
 }
 
 
 def load_config(path: str | Path) -> dict[str, Any]:
-    cfg = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
-    merged = {**DEFAULTS, **cfg}
-    merged["claude"] = {**DEFAULTS["claude"], **(cfg.get("claude") or {})}
-    return merged
+    """YAML config over DEFAULTS; the `claude` section is validated (unknown keys raise)."""
+    cfg = util.load_config(path, DEFAULTS)
+    unknown = set(cfg) - set(DEFAULTS) - set(NSGA2Config.__dataclass_fields__)
+    if unknown:  # e.g. a stray `ledger:` key must not be silently ignored
+        raise ValueError(f"{path}: unknown config keys {sorted(unknown)}")
+    ClaudeConfig.from_dict(cfg["claude"])
+    nsga2_config(cfg)  # validates cost_metric, operators, sizes
+    return cfg
 
 
 def nsga2_config(cfg: dict[str, Any]) -> NSGA2Config:
@@ -62,27 +69,33 @@ def uses_llm(ncfg: NSGA2Config) -> bool:
     return any(ncfg.operator_probs.get(k, 0) > 0 for k in ("llm_mutation", "llm_crossover"))
 
 
-def build_llm_ops(cfg: dict[str, Any], run_id: str, out: Path, *, backend: Any = None):
-    """Budget-guarded Claude client + LLM operators. Returns (llm_ops, spend_fn)."""
+def build_llm_ops(cfg: dict[str, Any], run_id: str, out: Path, *, backend: Any = None,
+                  _test_ledger: Any = None):
+    """Budget-guarded Claude client + LLM operators. Returns (llm_ops, spend_fn).
+
+    `_test_ledger` (an `evo.budget.SpendLedger`) is for tests only; production
+    runs always use the fixed global ledger.
+    """
     import dotenv
 
     dotenv.load_dotenv()  # ANTHROPIC_API_KEY; must happen before ClaudeClient is built
     from evo.budget import BudgetGuard
-    from evo.claude import DEFAULT_MODEL, ClaudeClient
+    from evo.claude import ClaudeClient
     from evo.llm_operators import LLMOperators
 
-    ccfg = cfg["claude"]
-    cap = ccfg.get("run_cap_usd")
-    guard = BudgetGuard(run_cap_usd=DEFAULT_RUN_CAP_USD if cap is None else float(cap), run_id=run_id)
+    ccfg = ClaudeConfig.from_dict(cfg["claude"])
+    guard = BudgetGuard(_test_ledger, run_cap_usd=ccfg.run_cap_usd, run_id=run_id)
     client = ClaudeClient(
         budget=guard,
-        model=ccfg.get("model") or DEFAULT_MODEL,
+        model=ccfg.model,
         logger=CallLogger(out / "mutator_calls.jsonl"),
         backend=backend,
-        max_tokens=int(ccfg.get("max_tokens") or 4096),
+        max_tokens=ccfg.max_tokens,
     )
-    ops = LLMOperators(client, rng=random.Random(0), max_attempts=int(ccfg.get("max_attempts") or 3),
-                       max_tokens=int(ccfg.get("max_tokens") or 4096))
+    # Seeded from the run seed. NSGA2 then shares its own (checkpointed) RNG with the
+    # operators, so this only matters when the operators are used on their own.
+    ops = LLMOperators(client, rng=random.Random(f"llm-{cfg.get('seed', 0)}"),
+                       max_attempts=ccfg.max_attempts, max_tokens=ccfg.max_tokens)
 
     def spend() -> float:
         return guard.ledger.summary().by_run.get(run_id, 0.0)
@@ -100,6 +113,7 @@ def run(
     val_tasks: list | None = None,
     sandbox: Any = None,
     resume: bool = False,
+    _test_ledger: Any = None,
 ) -> dict[str, Any]:
     """Build every component from `cfg` and run. Tests inject fakes via the keyword args."""
     out.mkdir(parents=True, exist_ok=True)
@@ -117,7 +131,7 @@ def run(
         val_tasks = load_split(cfg["dataset"], "val")
     llm_ops, spend = (None, None)
     if uses_llm(ncfg):
-        llm_ops, spend = build_llm_ops(cfg, run_id, out, backend=claude_backend)
+        llm_ops, spend = build_llm_ops(cfg, run_id, out, backend=claude_backend, _test_ledger=_test_ledger)
     ev_kw = {"sandbox": sandbox} if sandbox is not None else {}
     evaluator = Evaluator(executor, seed=ncfg.seed, log_path=out / "evaluations.jsonl", run_id=run_id, **ev_kw)
     algo = NSGA2(ncfg, evaluator, search_tasks, val_tasks=val_tasks, seeds=load_all(), llm_ops=llm_ops,

@@ -4,8 +4,8 @@ Deb et al. 2002 (fast non-dominated sort, crowding distance, (mu + lambda)
 elitist selection), adapted to tree genotypes (see `docs/plan.md`):
 
 - Objectives, both minimized internally: f1 = -accuracy on the search
-  minibatch, f2 = cost per task (`cost_metric`: mean model calls or mean
-  tokens per task).
+  minibatch, f2 = cost per task (`cost_metric`, a `CostMetric`: mean model
+  calls or mean tokens per task; any other value raises).
 - Initial population: the hand-made baselines (`init="baselines"`, filled
   up with classical mutants if `pop_size` is larger) or random genotypes
   (`init="random"`).
@@ -16,7 +16,13 @@ elitist selection), adapted to tree genotypes (see `docs/plan.md`):
   switched off for the rest of the run and classical ones are used instead.
 - Fixed minibatch per generation (drawn from the search split). At the start
   of each generation the survivors (elite) are re-evaluated on the new
-  minibatch, so parents and offspring are compared on the same tasks. Minibatch
+  minibatch, so parents and offspring are compared on the same tasks. The
+  re-evaluation resamples: a survivor is scored on `elite_rounds` evaluation
+  rounds per task (round r uses seed `seed + r * ROUND_SEED_STRIDE`, cached
+  per (hash, task, round)) and its fitness is the mean over rounds, so a lucky
+  draw does not keep an elite alive. Deterministic genotypes (every
+  temperature 0) get one round only: resampling them would repeat the same
+  greedy output. Offspring, tracking and val use round 0 only. Minibatch
   accuracy is therefore not comparable across generations; with `track_size > 0`
   every population member is also scored on one fixed tracking subset of the
   search split (reporting only, never used for selection).
@@ -26,10 +32,14 @@ elitist selection), adapted to tree genotypes (see `docs/plan.md`):
 - Phenotypic duplicates (same final answers and calls on every minibatch task,
   e.g. genotypes that differ only in an unused parameter) are removed before
   environmental selection; they only fill slots if too few distinct ones exist.
-- Fitness is cached per (genotype hash, task id): duplicates and
-  re-evaluations on overlapping tasks cost nothing.
+- Fitness is cached per (genotype hash, task id, round): duplicates and
+  repeated evaluations of the same round cost nothing.
+- Population diversity: mean pairwise Jaccard distance between genotype
+  feature sets (block paths and types, every parameter value; see
+  `genotype_distance`), logged per generation and plotted.
 - Final selection: the Pareto front (rank 0) of the last population is
-  evaluated on the val split; the best val accuracy wins (ties: lower cost).
+  evaluated on the val split (`val_size` / `val_max_candidates` = None: all
+  val tasks, whole front); the best val accuracy wins (ties: lower cost).
   The hand-made seed harnesses are evaluated on the same val tasks and listed
   next to it (`val_baselines`).
 
@@ -37,11 +47,16 @@ Outputs in `out_dir`:
   generations.jsonl   one record per generation (population genotypes,
                       objectives, front ranks, crowding, operator, parents,
                       offspring, Claude spend so far)
-  evaluations.jsonl   one record per (genotype, task) actually run
+  evaluations.jsonl   one record per (genotype, task, round) actually run: run id,
+                      individual id (`ind`), full genotype hash (`genotype_hash`),
+                      task, round, phase, score, cost (calls, tokens)
   final.json, best.yaml   val results of the front and the selected harness
   checkpoint.pkl      state after the last finished generation (resume)
 
 Model calls are logged by the clients' `CallLogger`s (see experiments/evolve.py).
+Each executor call's `context` holds the same run / ind / genotype_hash / task /
+round / phase keys, so calls.jsonl joins evaluations.jsonl on
+(run, genotype_hash, task, round); its `genotype` key is the genotype name (= ind id).
 """
 
 from __future__ import annotations
@@ -54,6 +69,8 @@ import pickle
 import random
 import time
 from dataclasses import dataclass, field
+from enum import StrEnum
+from itertools import combinations
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
@@ -68,13 +85,39 @@ from evo.operators import (
     subtree_crossover,
 )
 from harness.client import ModelClient
-from harness.dsl import Genotype, to_yaml, validate, with_defaults
+from harness.dsl import BLOCK_SCHEMAS, Genotype, iter_blocks, to_yaml, validate, with_defaults
 from harness.interpreter import RunResult, answer_key, run_harness
 from harness.sandbox import run_python
+from harness.util import mean
 
 OPERATORS = ("classical_mutation", "classical_crossover", "llm_mutation", "llm_crossover")
 LLM_OPERATORS = ("llm_mutation", "llm_crossover")
-COST_METRICS = ("calls", "tokens")
+# Round r of an evaluation runs with seed `seed + r * ROUND_SEED_STRIDE`; the interpreter
+# adds the call index, so the stride must exceed any genotype's max_calls.
+ROUND_SEED_STRIDE = 1000
+
+
+class CostMetric(StrEnum):
+    """The cost objective: mean model calls or mean tokens per task."""
+
+    CALLS = "calls"
+    TOKENS = "tokens"
+
+    @classmethod
+    def parse(cls, value: Any) -> "CostMetric":
+        """The metric for `value`; raises ValueError for anything else (no fallback)."""
+        try:
+            return cls(value)
+        except ValueError:
+            raise ValueError(f"cost_metric must be one of {[m.value for m in cls]}, got {value!r}") from None
+
+    @property
+    def field(self) -> str:
+        """Name of the `Fitness` attribute / `Fitness.to_dict()` key."""
+        return f"mean_{self.value}"
+
+
+COST_METRICS = tuple(m.value for m in CostMetric)
 
 # --- pure NSGA-II ----------------------------------------------------------------------
 
@@ -208,6 +251,45 @@ def random_genotype(rng: random.Random, *, max_attempts: int = 50) -> Genotype:
     raise RuntimeError("could not draw a valid random genotype")
 
 
+def is_stochastic(genotype: Genotype) -> bool:
+    """True if any model call can run at a temperature above 0 (global, block or sample_n)."""
+    g = with_defaults(genotype)
+    if (g["params"].get("temperature") or 0) > 0:
+        return True
+    return any((b.get("temperature") or 0) > 0 for _, b in iter_blocks(g))
+
+
+def _feature_value(v: Any) -> str:
+    blob = json.dumps(v, sort_keys=True, ensure_ascii=False)
+    return blob if len(blob) <= 40 else "#" + hashlib.sha1(blob.encode("utf-8")).hexdigest()[:12]
+
+
+def genotype_features(genotype: Genotype) -> frozenset[str]:
+    """Structural features: every block path with its type and every parameter value
+    (global and per block, defaults filled in; long values such as prompts hashed)."""
+    g = with_defaults(genotype)
+    feats = {f"params.{k}={_feature_value(v)}" for k, v in g["params"].items()}
+    for path, block in iter_blocks(g):
+        feats.add(f"{path}:{block['type']}")
+        for k, spec in BLOCK_SCHEMAS[block["type"]].items():
+            if spec.kind not in ("block", "blocks"):
+                feats.add(f"{path}.{k}={_feature_value(block.get(k))}")
+    return frozenset(feats)
+
+
+def genotype_distance(a: Genotype, b: Genotype) -> float:
+    """Jaccard distance in [0, 1] between the `genotype_features` of two genotypes
+    (0 = same tree and parameters; the `name` is ignored)."""
+    fa, fb = genotype_features(a), genotype_features(b)
+    union = fa | fb
+    return 1.0 - len(fa & fb) / len(union) if union else 0.0
+
+
+def mean_pairwise_distance(genotypes: Sequence[Genotype]) -> float:
+    """Population diversity: mean `genotype_distance` over all pairs (0.0 below two)."""
+    return mean(genotype_distance(a, b) for a, b in combinations(genotypes, 2))
+
+
 # --- fitness ---------------------------------------------------------------------------
 
 
@@ -241,10 +323,11 @@ class Fitness:
     mean_tokens: float
     mean_latency_s: float
     n_tasks: int
-    phenotype: str = ""  # `phenotype_signature` on the evaluated tasks ("" = unknown)
+    phenotype: str = ""  # `phenotype_signature` on the evaluated tasks, round 0 ("" = unknown)
+    rounds: int = 1  # evaluation rounds per task averaged into the means
 
-    def cost(self, metric: str) -> float:
-        return self.mean_calls if metric == "calls" else self.mean_tokens
+    def cost(self, metric: CostMetric | str) -> float:
+        return getattr(self, CostMetric.parse(metric).field)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -253,13 +336,16 @@ class Fitness:
             "mean_tokens": self.mean_tokens,
             "mean_latency_s": self.mean_latency_s,
             "n_tasks": self.n_tasks,
+            "rounds": getattr(self, "rounds", 1),
         }
 
 
 class Evaluator:
-    """Runs genotypes on tasks with the executor client; caches per (hash, task id).
+    """Runs genotypes on tasks with the executor client; caches per (hash, task id, round).
 
-    The interpreter only gets `task.problem()`; scoring happens here.
+    The interpreter only gets `task.problem()`; scoring happens here. Round 0 is
+    cached under (hash, task id) (the pre-round key, so old checkpoints resume),
+    round r > 0 under (hash, task id, r).
     """
 
     def __init__(
@@ -285,38 +371,56 @@ class Evaluator:
         tasks: Sequence[Task],
         *,
         context: dict[str, Any] | None = None,
+        rounds: int = 1,
     ) -> tuple[Fitness, list[RunResult]]:
-        """Fitness of `genotype` on `tasks` and the runs it got wrong."""
+        """Fitness of `genotype` on `tasks` and the runs it got wrong.
+
+        With `rounds > 1` (stochastic genotypes only) every task is run once per
+        round with a different seed and the fitness is the mean over all runs;
+        the phenotype signature uses round 0, so it stays comparable.
+        """
+        if rounds < 1:
+            raise ValueError("rounds must be >= 1")
         h = genotype_hash(genotype)
-        evals: list[TaskEval] = []
-        for task in tasks:
-            key = (h, task.id)
-            if key not in self.cache:
-                ctx = {"run": self.run_id, "genotype": h[:12], "task": task.id, **(context or {})}
-                res = run_harness(genotype, task.problem(), self.client, sandbox=self.sandbox,
-                                  seed=self.seed, context=ctx)
-                ok = bool(score(task, res.answer))
-                akey = answer_key(res.answer)
-                self.cache[key] = TaskEval(ok, res.calls, res.total_tokens, res.latency_s,
-                                           None if ok else res, "" if akey is None else str(akey))
-                self.runs += 1
-                self._log(ctx, ok, res)
-            evals.append(self.cache[key])
-        n = len(evals)
+        if rounds > 1 and not is_stochastic(genotype):
+            rounds = 1
+        by_round: list[list[TaskEval]] = []
+        for r in range(rounds):
+            evals: list[TaskEval] = []
+            for task in tasks:
+                key = (h, task.id) if r == 0 else (h, task.id, r)
+                if key not in self.cache:
+                    ctx = {"run": self.run_id, "genotype_hash": h, "task": task.id, "round": r, **(context or {})}
+                    res = run_harness(genotype, task.problem(), self.client, sandbox=self.sandbox,
+                                      seed=self.seed + r * ROUND_SEED_STRIDE, context=ctx)
+                    ok = bool(score(task, res.answer))
+                    akey = answer_key(res.answer)
+                    self.cache[key] = TaskEval(ok, res.calls, res.total_tokens, res.latency_s,
+                                               None if ok else res, "" if akey is None else str(akey))
+                    self.runs += 1
+                    self._log(ctx, ok, res)
+                evals.append(self.cache[key])
+            by_round.append(evals)
+        every = [e for evals in by_round for e in evals]
         fit = Fitness(
-            accuracy=sum(e.correct for e in evals) / n if n else 0.0,
-            mean_calls=sum(e.calls for e in evals) / n if n else 0.0,
-            mean_tokens=sum(e.tokens for e in evals) / n if n else 0.0,
-            mean_latency_s=sum(e.latency_s for e in evals) / n if n else 0.0,
-            n_tasks=n,
-            phenotype=phenotype_signature([t.id for t in tasks], evals) if n else "",
+            accuracy=mean(e.correct for e in every),
+            mean_calls=mean(e.calls for e in every),
+            mean_tokens=mean(e.tokens for e in every),
+            mean_latency_s=mean(e.latency_s for e in every),
+            n_tasks=len(tasks),
+            phenotype=phenotype_signature([t.id for t in tasks], by_round[0]) if tasks else "",
+            rounds=rounds,
         )
-        return fit, [e.run for e in evals if e.run is not None]
+        return fit, [e.run for e in every if e.run is not None]
 
     def _log(self, ctx: dict[str, Any], ok: bool, res: RunResult) -> None:
+        """One evaluations.jsonl record: ids (run, ind, genotype hash, task, round, phase),
+        score and cost. Joins calls.jsonl on the same context keys."""
         if self.log_path is None:
             return
-        rec = {**ctx, "correct": ok, "calls": res.calls, "tokens": res.total_tokens,
+        rec = {**ctx, "correct": ok, "score": 1.0 if ok else 0.0,
+               "calls": res.calls, "tokens": res.total_tokens,
+               "prompt_tokens": res.prompt_tokens, "completion_tokens": res.completion_tokens,
                "latency_s": res.latency_s, "sandbox_runs": res.sandbox_runs,
                "budget_exhausted": res.budget_exhausted, "answer": res.answer[-500:]}
         with self.log_path.open("a", encoding="utf-8") as f:
@@ -332,7 +436,7 @@ class NSGA2Config:
     generations: int = 5
     minibatch_size: int = 15
     seed: int = 0
-    cost_metric: str = "calls"  # "calls" | "tokens"
+    cost_metric: CostMetric = CostMetric.CALLS  # a string is parsed in __post_init__
     init: str = "baselines"  # "baselines" | "random"
     operator_probs: dict[str, float] = field(
         default_factory=lambda: {
@@ -350,10 +454,15 @@ class NSGA2Config:
     # member is also scored on it (cached; not used for selection) so the fitness curve
     # is comparable across generations. 0 = off.
     track_size: int = 0
+    # Evaluation rounds per task for re-evaluated survivors (elite): a survivor gets
+    # min(1 + generations survived, elite_rounds) rounds, i.e. a fresh resample per
+    # re-evaluation up to this cap. 1 = no resampling (old behaviour).
+    elite_rounds: int = 2
 
     def __post_init__(self) -> None:
-        if self.cost_metric not in COST_METRICS:
-            raise ValueError(f"cost_metric must be one of {COST_METRICS}")
+        self.cost_metric = CostMetric.parse(self.cost_metric)
+        if self.elite_rounds < 1:
+            raise ValueError("elite_rounds must be >= 1")
         if self.init not in ("baselines", "random"):
             raise ValueError("init must be 'baselines' or 'random'")
         unknown = set(self.operator_probs) - set(OPERATORS)
@@ -381,7 +490,7 @@ class Individual:
     crowding: float = 0.0
     track: Fitness | None = None  # on the fixed tracking subset (reporting only)
 
-    def objectives(self, metric: str) -> tuple[float, float]:
+    def objectives(self, metric: CostMetric) -> tuple[float, float]:
         assert self.fitness is not None
         return (-self.fitness.accuracy, self.fitness.cost(metric))
 
@@ -393,7 +502,7 @@ class Individual:
         assert self.fitness is not None
         return 1.0 if self.fitness.accuracy <= 0.0 else 0.0
 
-    def to_log(self, metric: str) -> dict[str, Any]:
+    def to_log(self, metric: CostMetric) -> dict[str, Any]:
         fit = self.fitness
         return {
             "id": self.id,
@@ -485,10 +594,12 @@ class NSGA2:
             return list(self.search_tasks)
         return self.rng.sample(self.search_tasks, k)
 
-    def _evaluate(self, inds: Sequence[Individual], tasks: Sequence[Task], gen: int, phase: str) -> None:
+    def _evaluate(self, inds: Sequence[Individual], tasks: Sequence[Task], gen: int, phase: str,
+                  *, elite: bool = False) -> None:
         for ind in inds:
+            rounds = min(1 + gen - ind.born, self.cfg.elite_rounds) if elite else 1
             ind.fitness, ind.failures = self.evaluator.evaluate(
-                ind.genotype, tasks, context={"gen": gen, "ind": ind.id, "phase": phase}
+                ind.genotype, tasks, context={"gen": gen, "ind": ind.id, "phase": phase}, rounds=rounds
             )
 
     def _rank(self, inds: Sequence[Individual]) -> None:
@@ -630,13 +741,14 @@ class NSGA2:
             "elapsed_s": round(time.monotonic() - self.t0, 1),
             "minibatch": [t.id for t in minibatch],
             "cost_metric": metric,
-            "mean_accuracy": sum(accs) / len(accs),
+            "mean_accuracy": mean(accs),
             "best_accuracy": max(accs),
-            "mean_cost": sum(costs) / len(costs),
+            "mean_cost": mean(costs),
             "min_cost": min(costs),
             "front_size": sum(1 for i in self.population if i.rank == 0),
             "infeasible": sum(1 for i in self.population if i.violation() > 0),
             "distinct_phenotypes": len({i.fitness.phenotype for i in self.population}),
+            "diversity": mean_pairwise_distance([i.genotype for i in self.population]),
             "claude_spend_usd": self.spend(),
             "llm_enabled": self.llm_enabled,
             "harness_runs": self.evaluator.runs,
@@ -652,6 +764,7 @@ class NSGA2:
         self.say(
             f"[nsga2] gen {gen}: best acc {rec['best_accuracy']:.3f}, mean acc {rec['mean_accuracy']:.3f}{track}, "
             f"mean {metric} {rec['mean_cost']:.2f}, front {rec['front_size']}, "
+            f"diversity {rec['diversity']:.3f}, "
             f"claude ${rec['claude_spend_usd']:.4f}, {rec['elapsed_s']:.0f}s"
         )
 
@@ -659,7 +772,7 @@ class NSGA2:
         accs = [i.track.accuracy for i in self.population if i.track is not None]
         if not accs:
             return {}
-        return {"track_best_accuracy": max(accs), "track_mean_accuracy": sum(accs) / len(accs)}
+        return {"track_best_accuracy": max(accs), "track_mean_accuracy": mean(accs)}
 
     def _checkpoint(self) -> None:
         state = {
@@ -703,8 +816,8 @@ class NSGA2:
             self._rank(self.population)
             offspring: list[Individual] = []
         else:
-            # Elite re-evaluation on this generation's minibatch.
-            self._evaluate(self.population, minibatch, gen, "search")
+            # Elite re-evaluation on this generation's minibatch, with fresh samples.
+            self._evaluate(self.population, minibatch, gen, "search", elite=True)
             self._rank(self.population)
             offspring = self._offspring(gen)
             self._evaluate(offspring, minibatch, gen, "search")
@@ -753,7 +866,7 @@ class NSGA2:
                 bfit, _ = self.evaluator.evaluate(g, val, context={"gen": self.gen, "ind": f"seed:{name}",
                                                                    "phase": "val_baseline"})
                 baselines.append({"name": name, "hash": genotype_hash(g), "val": bfit.to_dict()})
-        best_base = max(baselines, key=lambda b: (b["val"]["accuracy"], -b["val"][f"mean_{metric}"]),
+        best_base = max(baselines, key=lambda b: (b["val"]["accuracy"], -b["val"][metric.field]),
                         default=None)
         result = {
             "run_id": self.run_id,
@@ -782,13 +895,20 @@ class NSGA2:
         )
         for b in baselines:
             self.say(f"[nsga2] baseline {b['name']}: val acc {b['val']['accuracy']:.3f}, "
-                     f"mean {metric} {b['val'][f'mean_{metric}']:.2f}")
+                     f"mean {metric} {b['val'][metric.field]:.2f}")
         return result
 
 
 def read_generations(path: str | Path) -> list[dict[str, Any]]:
+    """Records of `generations.jsonl`. Every record must name a valid `cost_metric`
+    (raises ValueError otherwise; there is no default)."""
     with Path(path).open(encoding="utf-8") as f:
-        return [json.loads(line) for line in f if line.strip()]
+        recs = [json.loads(line) for line in f if line.strip()]
+    for r in recs:
+        if "cost_metric" not in r:
+            raise ValueError(f"{path}: generation {r.get('gen')} has no cost_metric")
+        r["cost_metric"] = CostMetric.parse(r["cost_metric"])
+    return recs
 
 
 def plot_fitness(log_path: str | Path, out_path: str | Path | None = None) -> Path:
@@ -797,7 +917,8 @@ def plot_fitness(log_path: str | Path, out_path: str | Path | None = None) -> Pa
     The minibatch is resampled every generation, so minibatch accuracy is not
     comparable across generations (a 15-task minibatch has a standard error of
     about 0.13). Runs with `track_size > 0` also plot accuracy on the fixed
-    tracking subset, which is comparable; older logs get only the caveat."""
+    tracking subset, which is comparable; older logs get only the caveat. A third
+    panel shows population diversity (mean pairwise genotype distance) when logged."""
     import matplotlib
 
     matplotlib.use("Agg")
@@ -808,8 +929,13 @@ def plot_fitness(log_path: str | Path, out_path: str | Path | None = None) -> Pa
         raise ValueError(f"no generations in {log_path}")
     out = Path(out_path) if out_path else Path(log_path).with_name("fitness_curve.png")
     gens = [r["gen"] for r in recs]
-    metric = recs[0].get("cost_metric", "calls")
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10, 4))
+    metrics = {r["cost_metric"] for r in recs}
+    if len(metrics) != 1:
+        raise ValueError(f"{log_path}: mixed cost metrics {sorted(metrics)}")
+    metric = metrics.pop()
+    has_div = all("diversity" in r for r in recs)
+    fig, axes = plt.subplots(1, 3 if has_div else 2, figsize=(15 if has_div else 10, 4))
+    ax1, ax2 = axes[0], axes[1]
     tracked = all("track_best_accuracy" in r for r in recs)
     if tracked:
         n_track = len(recs[0].get("track_tasks") or [])
@@ -830,7 +956,12 @@ def plot_fitness(log_path: str | Path, out_path: str | Path | None = None) -> Pa
     ax2.plot(gens, [r["mean_cost"] for r in recs], marker="o", label="mean")
     ax2.set(xlabel="generation", ylabel=f"mean {metric} per task", title="Cost")
     ax2.legend()
-    for ax in (ax1, ax2):
+    if has_div:
+        ax3 = axes[2]
+        ax3.plot(gens, [r["diversity"] for r in recs], marker="o", color="C2")
+        ax3.set(xlabel="generation", ylabel="mean pairwise Jaccard distance", ylim=(0, 1),
+                title="Population diversity (genotypes)")
+    for ax in axes:
         ax.xaxis.get_major_locator().set_params(integer=True)
         ax.grid(alpha=0.3)
     run = recs[0].get("run_id") or ""

@@ -2,13 +2,17 @@
 #
 #   uv run python experiments/evolve.py experiments/pilot_1.7b.yaml
 #
-# Sizing is a conservative guess (throughput is still being measured in #7; adjust once known).
-# Rough budget, assuming ~2 s per executor call and ~3 calls per task:
-#   harness runs ~= pop_size * minibatch_size * (1 + 2 * generations) (cache hits not counted)
-#                  + val_max_candidates * val_size + n_seeds * val_size   (val_baselines)
-#                  + new survivors * track_size                               (track_size)
-#                ~= 8 * 15 * 11 + 4 * 50 + 6 * 50 + ~25 * 15 ~= 2200 runs  -> about 3.5 h.
-# If a run turns out too slow, reduce `generations` first (docs/plan.md), then `minibatch_size`.
+# Runtime estimate from the measured 1.7B throughput (#7, experiments/budget_m2.md):
+# the six baselines average ~5.6 s per harness run on GSM-Hard search tasks.
+#   harness runs ~= pop_size * minibatch_size * (1 + 2 * generations)        (cache hits not counted)
+#                  + extra elite rounds (stochastic survivors only)  <= pop_size * minibatch_size * generations
+#                  + front size * 100 val tasks + 6 seeds * 100 val tasks     (whole front, full val)
+#                  + new survivors * track_size
+#                ~= 8 * 15 * 11 + (0..600) + (~3..8) * 100 + 600 + ~25 * 15
+#                ~= 3100-3900 runs  -> about 5-6 h at ~5.6 s per run.
+# `generations: 5` is deliberate: the plan asks for about 10 generations; this M1 pilot uses 5
+# to fit the M1 time budget. If a run turns out too slow, reduce `generations` first
+# (docs/plan.md), then `minibatch_size`.
 name: pilot_1.7b
 model: qwen3:1.7b
 dataset: gsm_hard
@@ -17,9 +21,11 @@ seed: 0
 pop_size: 8
 generations: 5
 minibatch_size: 15        # drawn from the 50 search tasks, fixed within a generation
-cost_metric: calls        # calls | tokens (mean per task)
+cost_metric: calls        # calls | tokens (mean per task); anything else is an error
 track_size: 15            # fixed tracking subset (search split) scored for every survivor, so the
                           # fitness curve is comparable across generations; ~+300 runs; 0 = off
+elite_rounds: 2           # survivors are re-evaluated with a fresh sample per task (round 1 seed);
+                          # fitness = mean over rounds. Deterministic (T = 0) genotypes keep 1 round.
 init: baselines           # baselines | random
 
 operator_probs:           # one operator per offspring, normalized
@@ -28,14 +34,15 @@ operator_probs:           # one operator per offspring, normalized
   llm_mutation: 0.35
   llm_crossover: 0.15
 
-# Final selection: Pareto front of the last population, best on val.
-val_size: 50              # first 50 of the 100 val tasks (null = all)
-val_max_candidates: 4     # front members evaluated on val, by search accuracy (null = all)
-val_baselines: true       # also score the 6 hand-made seeds on the same val tasks (+300 runs)
+# Final selection: the whole Pareto front of the last population on the full val split;
+# best val accuracy wins (ties: lower cost).
+val_size: null            # null = all 100 val tasks
+val_max_candidates: null  # null = every front member
+val_baselines: true       # also score the 6 hand-made seeds on the same val tasks (+600 runs)
 
 claude:
   model: claude-haiku-5-5
-  run_cap_usd: 3.0        # per-run cap; the global $30 cap in evo.budget always applies
+  run_cap_usd: 3.0        # per-run cap; the global $30 cap (fixed ledger) always applies
   max_tokens: 4096
   max_attempts: 3
 

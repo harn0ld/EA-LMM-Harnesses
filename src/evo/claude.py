@@ -14,13 +14,44 @@ output, so calls default to `effort="low"` with thinking disabled.
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass
-from typing import Any
+from dataclasses import dataclass, fields
+from typing import Any, Mapping
 
-from evo.budget import BudgetGuard, cost_usd, usage_tokens
+from evo.budget import BudgetGuard, cost_usd, prompt_tokens, usage_tokens
 from harness.calllog import CallLogger
 
 DEFAULT_MODEL = "claude-haiku-5-5"
+DEFAULT_RUN_CAP_USD = 3.0
+
+
+@dataclass(frozen=True)
+class ClaudeConfig:
+    """The `claude:` section of an evolution config.
+
+    `run_cap_usd` limits this run's spend; the global $30 cap always applies.
+    There is no ledger setting on purpose (see `evo.budget`).
+    """
+
+    model: str = DEFAULT_MODEL
+    run_cap_usd: float = DEFAULT_RUN_CAP_USD
+    max_tokens: int = 4096
+    max_attempts: int = 3
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any] | None) -> "ClaudeConfig":
+        """Build from a config mapping; None values mean "default"; unknown keys raise."""
+        d = dict(d or {})
+        known = {f.name for f in fields(cls)}
+        unknown = set(d) - known
+        if unknown:
+            raise ValueError(f"unknown claude config keys {sorted(unknown)}; known: {sorted(known)}")
+        kw = {k: v for k, v in d.items() if v is not None}
+        cfg = cls(**kw)
+        cfg = cls(model=str(cfg.model), run_cap_usd=float(cfg.run_cap_usd),
+                  max_tokens=int(cfg.max_tokens), max_attempts=int(cfg.max_attempts))
+        if cfg.run_cap_usd <= 0 or cfg.max_tokens <= 0 or cfg.max_attempts <= 0:
+            raise ValueError(f"claude config values must be positive: {cfg}")
+        return cfg
 
 
 @dataclass(frozen=True)
@@ -115,10 +146,7 @@ class ClaudeClient:
                 model=self.model,
                 messages=([{"role": "system", "content": system}] if system else []) + list(messages),
                 response=text,
-                prompt_tokens=tokens["input_tokens"]
-                + tokens["cache_write_5m_tokens"]
-                + tokens["cache_write_1h_tokens"]
-                + tokens["cache_read_tokens"],
+                prompt_tokens=prompt_tokens(tokens),
                 completion_tokens=tokens["output_tokens"],
                 latency_s=latency,
                 context=context,
@@ -131,4 +159,4 @@ class ClaudeClient:
         return result
 
 
-__all__ = ["ClaudeClient", "ClaudeResult", "DEFAULT_MODEL", "cost_usd"]
+__all__ = ["ClaudeClient", "ClaudeConfig", "ClaudeResult", "DEFAULT_MODEL", "DEFAULT_RUN_CAP_USD", "cost_usd"]

@@ -42,7 +42,7 @@ ROOT = Path(__file__).resolve().parents[1]
 @pytest.fixture(autouse=True)
 def _isolate(tmp_path, monkeypatch):
     """Never touch the real ledger or .env; make any real Anthropic/Ollama client fail."""
-    monkeypatch.setenv(budget_mod.LEDGER_ENV, str(tmp_path / "ledger.jsonl"))
+    monkeypatch.setattr(budget_mod, "DEFAULT_LEDGER", tmp_path / "ledger.jsonl")
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     import anthropic
     import dotenv
@@ -449,3 +449,155 @@ def test_evaluator_survives_ollama_errors(tmp_path):
         assert fit.accuracy == 0.0 and fit.mean_calls >= 1 and fit.mean_tokens == 0
         assert len(failures) == 2 and "MODEL ERROR" in failures[0].failure_trace()
     assert backend.calls == 3 * sum(r["calls"] for r in map(json.loads, (tmp_path / "e.jsonl").read_text().splitlines()))
+
+
+# --- review fixes: config validation, elite resampling, diversity, logging ----------
+
+
+def test_cost_metric_is_an_enum_and_validated(tmp_path):
+    from evo.nsga2 import CostMetric
+
+    assert NSGA2Config(cost_metric="tokens").cost_metric is CostMetric.TOKENS
+    fit = Fitness(0.5, 2.0, 30.0, 0.0, 4)
+    assert fit.cost(CostMetric.CALLS) == 2.0 and fit.cost("tokens") == 30.0
+    with pytest.raises(ValueError):
+        fit.cost("time")
+    algo = make_algo(tmp_path, classical_only(generations=0))
+    algo.run()
+    log = tmp_path / "generations.jsonl"
+    assert read_generations(log)[0]["cost_metric"] is CostMetric.CALLS
+    rec = json.loads(log.read_text().splitlines()[0])
+    for bad in ({**rec, "cost_metric": "time"}, {k: v for k, v in rec.items() if k != "cost_metric"}):
+        bad_log = tmp_path / "bad.jsonl"
+        bad_log.write_text(json.dumps(bad) + "\n")
+        with pytest.raises(ValueError):
+            read_generations(bad_log)
+        with pytest.raises(ValueError):
+            plot_fitness(bad_log, tmp_path / "bad.png")
+
+
+def test_evolve_config_rejects_unknown_keys_and_ledger(tmp_path):
+    import yaml
+
+    evolve = load_evolve()
+    base = yaml.safe_load((ROOT / "experiments" / "pilot_1.7b.yaml").read_text())
+    bad_cfgs = [
+        {**base, "ledger": str(tmp_path / "fresh.jsonl")},
+        {**base, "claude": {**base["claude"], "ledger": str(tmp_path / "fresh.jsonl")}},
+        {**base, "cost_metric": "time"},
+    ]
+    for i, cfg in enumerate(bad_cfgs):
+        p = tmp_path / f"c{i}.yaml"
+        p.write_text(yaml.safe_dump(cfg))
+        with pytest.raises(ValueError):
+            evolve.load_config(p)
+
+
+def test_build_llm_ops_rng_seeded_from_run_seed(tmp_path):
+    from evo.budget import SpendLedger
+
+    evolve = load_evolve()
+    states = []
+    for seed in (3, 3, 4):
+        cfg = pilot_cfg(evolve, seed=seed)
+        ops, _ = evolve.build_llm_ops(cfg, "r", tmp_path, backend=FakeClaude(),
+                                      _test_ledger=SpendLedger(tmp_path / "l.jsonl"))
+        states.append(ops.rng.getstate())
+    assert states[0] == states[1] != states[2]
+
+
+def test_pilot_final_selection_uses_whole_front_and_full_val():
+    evolve = load_evolve()
+    ncfg = evolve.nsga2_config(evolve.load_config(ROOT / "experiments" / "pilot_1.7b.yaml"))
+    assert ncfg.val_size is None and ncfg.val_max_candidates is None
+    assert ncfg.generations == 5 and ncfg.elite_rounds >= 2
+
+
+def stochastic(g):
+    g = json.loads(json.dumps(g))
+    g.setdefault("params", {})["temperature"] = 0.7
+    return g
+
+
+def test_elite_reevaluation_resamples_stochastic_genotypes(tmp_path):
+    from evo.nsga2 import ROUND_SEED_STRIDE, is_stochastic
+
+    seeds_seen = []
+
+    class SeedRecorder(FakeExecutor):
+        def chat(self, messages, *, seed=None, **kw):
+            seeds_seen.append(seed)
+            return super().chat(messages, seed=seed, **kw)
+
+    ev = Evaluator(SeedRecorder(), sandbox=fake_sandbox, log_path=tmp_path / "e.jsonl", run_id="t")
+    cot = load_all()["cot"]
+    hot = stochastic(cot)
+    assert is_stochastic(hot) and not is_stochastic(cot)
+    assert is_stochastic({"name": "s", "body": {"type": "sample_n", "n": 2, "body": {"type": "cot"}}})
+    ts = tasks(3)
+    f1, _ = ev.evaluate(hot, ts)
+    n1 = ev.runs
+    f2, _ = ev.evaluate(hot, ts, rounds=2)  # round 0 cached, round 1 resampled
+    assert ev.runs == n1 + 3 and f2.rounds == 2 and f2.n_tasks == 3
+    assert f2.phenotype == f1.phenotype
+    h = genotype_hash(hot)
+    assert all((h, t.id) in ev.cache and (h, t.id, 1) in ev.cache for t in ts)
+    assert ROUND_SEED_STRIDE in seeds_seen and 0 in seeds_seen
+    # a deterministic (T = 0) genotype is not resampled: it would repeat the greedy output
+    ev.evaluate(cot, ts)
+    n2 = ev.runs
+    f3, _ = ev.evaluate(cot, ts, rounds=2)
+    assert ev.runs == n2 and f3.rounds == 1
+    recs = [json.loads(line) for line in (tmp_path / "e.jsonl").read_text().splitlines()]
+    assert {r["round"] for r in recs} == {0, 1}
+
+
+def test_elites_get_extra_rounds_in_the_loop(tmp_path):
+    seeds = {n: stochastic(g) for n, g in load_all().items()}
+    ev = Evaluator(FakeExecutor(), sandbox=fake_sandbox, log_path=tmp_path / "evaluations.jsonl", run_id="t")
+    algo = NSGA2(classical_only(generations=2, elite_rounds=2), ev, tasks(8), val_tasks=tasks(3, "v"),
+                 seeds=seeds, out_dir=tmp_path, run_id="t", log=lambda s: None)
+    algo.run()
+    recs = read_generations(tmp_path / "generations.jsonl")
+    assert all(p["fitness"]["rounds"] == 1 for p in recs[0]["population"])
+    elders = [p for p in recs[2]["population"] if p["born"] < 2]
+    assert elders and all(p["fitness"]["rounds"] == 2 for p in elders)
+
+
+def test_genotype_distance_and_diversity_logged(tmp_path):
+    from evo.nsga2 import genotype_distance, mean_pairwise_distance
+
+    b = load_all()
+    assert genotype_distance(b["cot"], {**b["cot"], "name": "other"}) == 0.0
+    d = genotype_distance(b["cot"], b["reflexion"])
+    assert 0.0 < d <= 1.0 and d == genotype_distance(b["reflexion"], b["cot"])
+    assert 0.0 < genotype_distance(b["cot"], stochastic(b["cot"])) < d
+    assert mean_pairwise_distance([b["cot"]]) == 0.0
+    assert mean_pairwise_distance(list(b.values())) > 0.0
+    algo = make_algo(tmp_path, classical_only())
+    algo.run()
+    recs = read_generations(tmp_path / "generations.jsonl")
+    assert all(0.0 <= r["diversity"] <= 1.0 for r in recs) and recs[0]["diversity"] > 0
+    assert plot_fitness(tmp_path / "generations.jsonl").stat().st_size > 0
+
+
+def test_evaluation_records_join_call_log(tmp_path):
+    from harness.calllog import CallLogger, read_calls
+    from harness.client import OllamaClient
+
+    class Echo:
+        def chat(self, **kwargs):
+            return {"message": {"content": "Final answer: 42"}, "prompt_eval_count": 7, "eval_count": 3}
+
+    client = OllamaClient("fake", backend=Echo(), logger=CallLogger(tmp_path / "calls.jsonl"))
+    ev = Evaluator(client, sandbox=fake_sandbox, log_path=tmp_path / "e.jsonl", run_id="r1")
+    g = load_all()["cot"]
+    ev.evaluate(g, tasks(2), context={"gen": 0, "ind": "g0-1", "phase": "search"})
+    recs = [json.loads(line) for line in (tmp_path / "e.jsonl").read_text().splitlines()]
+    r = recs[0]
+    assert r["genotype_hash"] == genotype_hash(g) and r["ind"] == "g0-1" and r["run"] == "r1"
+    assert r["score"] == 1.0 and r["correct"] is True and r["round"] == 0
+    assert {"calls", "tokens", "prompt_tokens", "completion_tokens"} <= set(r)
+    calls = read_calls(tmp_path / "calls.jsonl")
+    key = ("run", "genotype_hash", "task", "round")
+    assert {tuple(e[k] for k in key) for e in recs} == {tuple(c["context"][k] for k in key) for c in calls}

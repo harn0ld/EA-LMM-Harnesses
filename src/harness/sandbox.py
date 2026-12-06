@@ -9,7 +9,9 @@ The sandbox is used by the `run_python` harness tool. Each call:
   denies process forking, denies file writes outside the temp directory and
   denies file reads under the user's home directory and the project root
   (the Python installation and its site-packages stay readable, so stdlib,
-  `math` and `numpy` imports work);
+  `math` and `numpy` imports work) and, wherever they are, under the raw
+  dataset directory (`data/raw/` and `$EA_LMM_RAW_DIR`) and the split
+  directory (`data/splits/`), which hold gold answers;
 - enforces a wall-clock timeout and a memory limit. macOS ignores
   RLIMIT_AS/RLIMIT_DATA, so the parent polls the child's physical memory
   footprint (libproc) and kills it when the limit is crossed. The same loop
@@ -34,6 +36,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+# Mirrors eval.datasets / eval.splits. Not imported: the sandbox must not depend on `eval`.
+RAW_DIR_ENV = "EA_LMM_RAW_DIR"
+DEFAULT_RAW_DIR = PROJECT_ROOT / "data" / "raw"
+SPLITS_DIR = PROJECT_ROOT / "data" / "splits"
 
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 POLL_INTERVAL_S = 0.01
@@ -183,6 +189,15 @@ def format_result(result: SandboxResult, max_chars: int = 2000) -> str:
     return "\n".join(parts)
 
 
+def data_dirs() -> set[Path]:
+    """Directories with gold answers that sandboxed code must never read."""
+    dirs = {DEFAULT_RAW_DIR, SPLITS_DIR}
+    env = os.environ.get(RAW_DIR_ENV)
+    if env:
+        dirs.add(Path(env).expanduser())
+    return {d.resolve() for d in dirs}
+
+
 def _profile(workdir: Path) -> str:
     """Build the sandbox-exec (SBPL) profile. Later rules override earlier ones."""
     denied_reads = {Path.home().resolve(), PROJECT_ROOT}
@@ -211,7 +226,9 @@ def _profile(workdir: Path) -> str:
     # inside the project) must stay readable. Project sources do not.
     lines += [f"(allow file-read* (subpath {_q(p)}))" for p in sorted(allowed_reads)]
     lines += [f"(allow file-read* (literal {_q(p)}))" for p in sorted(symlinks)]
-    # Never readable, wherever they are: dotenv files with secrets.
+    # Never readable, wherever they are (after the allows, so they win): gold answers
+    # (raw data and splits, also outside the project) and dotenv files with secrets.
+    lines += [f"(deny file-read* (subpath {_q(p)}))" for p in sorted(data_dirs())]
     lines.append('(deny file-read* (regex #"/\\.env[^/]*$"))')
     lines.append(f"(allow file-read* (subpath {_q(workdir)}))")
     return "\n".join(lines) + "\n"

@@ -8,9 +8,10 @@ from __future__ import annotations
 
 import json
 import threading
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+from .util import utc_now
 
 
 class CallLogger:
@@ -35,7 +36,7 @@ class CallLogger:
     ) -> dict[str, Any]:
         """Append one record. `extra` holds optional fields (e.g. sampling params)."""
         record = {
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "timestamp": utc_now(),
             "model": model,
             "messages": list(messages),
             "response": response,

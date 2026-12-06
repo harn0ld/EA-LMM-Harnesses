@@ -32,7 +32,7 @@ PY = {"name": "pot", "body": {"type": "run_python", "max_turns": 1, "final_from_
 @pytest.fixture(autouse=True)
 def _isolate(tmp_path, monkeypatch):
     """Never touch the real ledger; make any real Anthropic client fail."""
-    monkeypatch.setenv(budget_mod.LEDGER_ENV, str(tmp_path / "default_ledger.jsonl"))
+    monkeypatch.setattr(budget_mod, "DEFAULT_LEDGER", tmp_path / "default_ledger.jsonl")
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     import anthropic
 
@@ -174,8 +174,13 @@ def test_global_cap_cannot_exceed_absolute_max(tmp_path):
     assert guard(tmp_path).global_cap_usd == 30.0
 
 
-def test_default_ledger_path_from_env(tmp_path):
+def test_default_ledger_cannot_be_redirected(tmp_path, monkeypatch):
+    """Choosing another ledger would reset the $30 cap: no env override, no config key."""
+    assert SpendLedger().path == tmp_path / "default_ledger.jsonl"  # the fixture's stand-in
+    monkeypatch.setenv("EA_LMM_SPEND_LEDGER", str(tmp_path / "fresh.jsonl"))
     assert SpendLedger().path == tmp_path / "default_ledger.jsonl"
+    assert not hasattr(budget_mod, "LEDGER_ENV")
+    assert budget_mod.default_ledger_path() == budget_mod.DEFAULT_LEDGER.expanduser()
 
 
 def test_threads_never_exceed_cap(tmp_path):
@@ -218,12 +223,11 @@ def test_processes_never_exceed_cap(tmp_path):
 
 
 def test_cli_prints_total(tmp_path, capsys):
-    path = tmp_path / "spend.jsonl"
-    BudgetGuard(SpendLedger(path)).reserve("claude-haiku-5-5", system=None, messages=[], max_tokens=10).settle(
-        usage(0, 2000)
-    )
-    assert budget_mod.main(["--ledger", str(path)]) == 0
+    BudgetGuard().reserve("claude-haiku-5-5", system=None, messages=[], max_tokens=10).settle(usage(0, 2000))
+    assert budget_mod.main([]) == 0
     assert "$0.0010" in capsys.readouterr().out
+    with pytest.raises(SystemExit):
+        budget_mod.main(["--ledger", str(tmp_path / "other.jsonl")])
 
 
 # --- Claude client ------------------------------------------------------------------
@@ -363,3 +367,21 @@ def test_llm_operator_stops_on_budget(tmp_path):
     with pytest.raises(BudgetExceeded):
         LLMOperators(client, rng=random.Random(0)).mutate(COT)
     assert backend.calls == []
+
+
+def test_prompt_tokens_helper():
+    u = SimpleNamespace(input_tokens=10, output_tokens=5, cache_creation=None,
+                        cache_creation_input_tokens=20, cache_read_input_tokens=30)
+    assert budget_mod.prompt_tokens(u) == 60
+    assert budget_mod.prompt_tokens(budget_mod.usage_tokens(u)) == 60
+
+
+def test_claude_config_normalised():
+    from evo.claude import DEFAULT_MODEL, DEFAULT_RUN_CAP_USD, ClaudeConfig
+
+    c = ClaudeConfig.from_dict({"model": None, "run_cap_usd": None, "max_tokens": "2048"})
+    assert c == ClaudeConfig(DEFAULT_MODEL, DEFAULT_RUN_CAP_USD, 2048, 3)
+    assert ClaudeConfig.from_dict(None) == ClaudeConfig()
+    for bad in ({"ledger": "/tmp/x.jsonl"}, {"run_cap_usd": 0}, {"max_attempts": -1}):
+        with pytest.raises(ValueError):
+            ClaudeConfig.from_dict(bad)

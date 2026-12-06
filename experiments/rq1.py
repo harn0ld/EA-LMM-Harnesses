@@ -2,9 +2,9 @@
 
     uv run python experiments/rq1.py experiments/rq1.yaml                 # run / resume
     uv run python experiments/rq1.py experiments/rq1.yaml --analyze       # summary + plot
-    uv run python experiments/rq1.py experiments/rq1.yaml --limit 2 --fake --out results/rq1-smoke
 
-Run mode makes real Ollama calls (unless --fake). Models run one after another and
+Run mode makes real Ollama calls (an offline smoke test with a fake client lives in
+tests/test_rq1.py). Models run one after another and
 each is unloaded before the next (one model in memory). Inside a model the order is
 task-major: task 1 x all harnesses x all samples, then task 2, ... Re-running the
 same command resumes: (model, harness, task, sample) keys already in runs.jsonl are
@@ -20,6 +20,10 @@ Analyze mode reads runs.jsonl and writes:
   acc_vs_cost.png           pass@1 (CI) vs mean calls and mean tokens per run,
                             colour = model, marker = harness
 Uses the test split only for evaluation: nothing here tunes or selects harnesses.
+
+Sampling caveat: every harness runs at T = `temperature` (0.7) for all n samples, so
+pass@1 is the expected single-sample accuracy at T = 0.7, not the accuracy of each
+harness at its own (T = 0) setting.
 """
 
 from __future__ import annotations
@@ -27,12 +31,10 @@ from __future__ import annotations
 import argparse
 import copy
 import csv
-import hashlib
 import json
 import sys
 import time
 from collections.abc import Callable, Iterable
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -42,9 +44,11 @@ from eval import Task, load_split, score
 from eval.metrics import paired_bootstrap_diff, per_task_pass_at_k, summarize, task_counts
 from harness import run_harness
 from harness.baselines import NAMES, load
+from harness import util
 from harness.calllog import CallLogger
-from harness.client import ChatResult, ModelClient
+from harness.client import ModelClient
 from harness.sandbox import run_python
+from harness.util import utc_now
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -66,11 +70,14 @@ DEFAULTS: dict[str, Any] = {
 }
 
 
+TEMPERATURE_CAVEAT = (
+    "Every harness is sampled at T = {t} for all n samples, so pass@1 is the expected "
+    "single-sample accuracy at T = {t}, not each harness's accuracy at its own T = 0 setting."
+)
+
+
 def load_config(path: str | Path) -> dict[str, Any]:
-    cfg = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
-    merged = {**DEFAULTS, **cfg}
-    merged["bootstrap"] = {**DEFAULTS["bootstrap"], **(cfg.get("bootstrap") or {})}
-    return merged
+    return util.load_config(path, DEFAULTS)
 
 
 def sample_seed(cfg: dict[str, Any], sample: int) -> int:
@@ -148,39 +155,6 @@ class OllamaBackend(Backend):
             pass
 
 
-class FakeClient:
-    """Offline stand-in for the executor: writes code for code prompts, else a final answer.
-
-    The answer depends on the seed only (42 or 7), so runs differ across samples.
-    """
-
-    def __init__(self, model: str, logger: CallLogger | None = None) -> None:
-        self.model = model
-        self.logger = logger
-
-    def chat(self, messages, *, temperature, max_tokens, seed=None, context=None) -> ChatResult:
-        h = int(hashlib.sha256(f"{self.model}|{seed}".encode()).hexdigest(), 16)
-        value = 42 if h % 2 else 7
-        last = messages[-1]["content"]
-        if "```python" in last and "Observation" not in last:
-            text = f"Thought: compute it.\n```python\nprint({value})\n```"
-        else:
-            text = f"The result is {value}.\nFinal answer: {value}\nVERDICT: CORRECT"
-        res = ChatResult(text=text, prompt_tokens=len(last) // 4, completion_tokens=len(text) // 4,
-                         latency_s=0.0, model=self.model)
-        if self.logger is not None:
-            self.logger.log(model=self.model, messages=messages, response=text,
-                            prompt_tokens=res.prompt_tokens, completion_tokens=res.completion_tokens,
-                            latency_s=0.0, context=context,
-                            params={"temperature": temperature, "num_predict": max_tokens, "seed": seed})
-        return res
-
-
-class FakeBackend(Backend):
-    def client(self, model: str, logger: CallLogger) -> ModelClient:
-        return FakeClient(model, logger)
-
-
 # --- run ------------------------------------------------------------------------------
 
 
@@ -219,7 +193,7 @@ def run(
                 continue
             info = backend.model_info(model)
             with (out / "models.jsonl").open("a", encoding="utf-8") as f:
-                f.write(json.dumps({"model": model, "started": _now(), "todo": len(todo), **info}) + "\n")
+                f.write(json.dumps({"model": model, "started": utc_now(), "todo": len(todo), **info}) + "\n")
             log(f"[{model}] {len(todo)} of {total} runs to do {info}")
             client = backend.client(model, logger)
             t_model = time.perf_counter()
@@ -250,7 +224,7 @@ def run(
                     rec = {"model": model, "harness": harness, "task_id": task.id, "sample": sample,
                            "seed": seed, "temperature": cfg["temperature"], "correct": bool(ok),
                            "answer": answer, **cost, "time_s": time.perf_counter() - t0,
-                           "error": error, "timestamp": _now(), "trace": trace}
+                           "error": error, "timestamp": utc_now(), "trace": trace}
                     runs_f.write(json.dumps(rec, ensure_ascii=False, default=str) + "\n")
                     runs_f.flush()
                     stats["done"] += 1
@@ -265,10 +239,6 @@ def run(
             finally:
                 backend.release(model)
     return stats
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 # --- analyze --------------------------------------------------------------------------
@@ -354,6 +324,8 @@ def write_markdown(rows, ks, effects, cfg, path: Path) -> None:
         "Cost: mean per run (one harness on one task, one sample); tokens = prompt + generated; "
         "time = wall clock, sandbox included.",
         "",
+        "**Caveat:** " + TEMPERATURE_CAVEAT.format(t=cfg["temperature"]),
+        "",
     ]
     head = "| Model | Harness | Tasks |" + "".join(f" pass@{k} [{ci}] |" for k in ks) + \
         " Calls | Tokens | Gen tok | Time (s) | Errors |"
@@ -423,7 +395,6 @@ def main(argv: list[str] | None = None, *, backend: Backend | None = None,
     ap.add_argument("--analyze", action="store_true", help="only build the summary and plot from runs.jsonl")
     ap.add_argument("--limit", type=int, default=None, help="smoke test: first N tasks of the split")
     ap.add_argument("--models", nargs="*", default=None, help="override the config's model list")
-    ap.add_argument("--fake", action="store_true", help="offline fake client instead of Ollama")
     ap.add_argument("--out", type=Path, default=None, help="output directory (default: config out_dir)")
     args = ap.parse_args(argv)
 
@@ -431,12 +402,11 @@ def main(argv: list[str] | None = None, *, backend: Backend | None = None,
     if args.models:
         cfg["models"] = args.models
     out = args.out or ROOT / cfg["out_dir"]
-    if args.fake and args.out is None and not args.analyze:
-        raise SystemExit("--fake needs --out, so fake runs never mix with real results")
 
     if args.analyze:
         rows = analyze(cfg, out)
         print((out / "summary.md").read_text(encoding="utf-8"))
+        print("Caveat: " + TEMPERATURE_CAVEAT.format(t=cfg["temperature"]))
         print(f"wrote {out / 'summary.csv'}, {out / 'summary.md'}, {out / 'acc_vs_cost.png'} ({len(rows)} rows)")
         return 0
 
@@ -444,7 +414,7 @@ def main(argv: list[str] | None = None, *, backend: Backend | None = None,
     if args.limit is not None:
         task_list = task_list[: args.limit]
     if backend is None:
-        backend = FakeBackend() if args.fake else OllamaBackend()
+        backend = OllamaBackend()
     stats = run(cfg, task_list, out, backend, sandbox=sandbox)
     print(f"done={stats['done']} skipped={stats['skipped']} errors={stats['errors']} logs={out}")
     return 0

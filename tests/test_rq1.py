@@ -1,5 +1,6 @@
 """RQ1 runner with a fake client: no Ollama, no network."""
 
+import hashlib
 import importlib.util
 import json
 import sys
@@ -8,6 +9,8 @@ from pathlib import Path
 import pytest
 
 from eval import Task
+from harness.calllog import CallLogger
+from harness.client import ChatResult
 from harness.sandbox import SandboxResult
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,14 +36,42 @@ def fake_sandbox(code, *, timeout_s, memory_mb):
                          memory_exceeded=False, output_truncated=False, returncode=0, duration_s=0.0)
 
 
-class CountingBackend(rq1.FakeBackend):
+class FakeClient:
+    """Offline stand-in for the executor: writes code for code prompts, else a final answer.
+
+    The answer depends on the seed only (42 or 7), so runs differ across samples.
+    """
+
+    def __init__(self, model: str, logger: CallLogger | None = None) -> None:
+        self.model = model
+        self.logger = logger
+
+    def chat(self, messages, *, temperature, max_tokens, seed=None, context=None) -> ChatResult:
+        h = int(hashlib.sha256(f"{self.model}|{seed}".encode()).hexdigest(), 16)
+        value = 42 if h % 2 else 7
+        last = messages[-1]["content"]
+        if "```python" in last and "Observation" not in last:
+            text = f"Thought: compute it.\n```python\nprint({value})\n```"
+        else:
+            text = f"The result is {value}.\nFinal answer: {value}\nVERDICT: CORRECT"
+        res = ChatResult(text=text, prompt_tokens=len(last) // 4, completion_tokens=len(text) // 4,
+                         latency_s=0.0, model=self.model)
+        if self.logger is not None:
+            self.logger.log(model=self.model, messages=messages, response=text,
+                            prompt_tokens=res.prompt_tokens, completion_tokens=res.completion_tokens,
+                            latency_s=0.0, context=context,
+                            params={"temperature": temperature, "num_predict": max_tokens, "seed": seed})
+        return res
+
+
+class CountingBackend(rq1.Backend):
     def __init__(self, fail_on=None):
         self.created, self.released, self.chats = [], [], 0
         self.fail_on = fail_on
 
     def client(self, model, logger):
         self.created.append(model)
-        inner = rq1.FakeClient(model, logger)
+        inner = FakeClient(model, logger)
         backend = self
 
         class Wrapped:
@@ -175,18 +206,34 @@ def test_analyze_writes_table_and_plot(tmp_path):
     assert (tmp_path / "acc_vs_cost.png").stat().st_size > 1000
 
 
-def test_main_limit_fake_smoke(tmp_path):
+def test_main_limit_smoke_with_fake_backend(tmp_path, capsys):
     out = tmp_path / "smoke"
-    argv = [str(ROOT / "experiments" / "rq1.yaml"), "--fake", "--limit", "1", "--out", str(out),
+    argv = [str(ROOT / "experiments" / "rq1.yaml"), "--limit", "1", "--out", str(out),
             "--models", "fake-a", "fake-b"]
-    assert rq1.main(argv, tasks=TASKS, sandbox=fake_sandbox) == 0
+    assert rq1.main(argv, backend=CountingBackend(), tasks=TASKS, sandbox=fake_sandbox) == 0
     runs = read(out / "runs.jsonl")
     assert len(runs) == 2 * 6 * 4  # 2 models x 6 harnesses x 1 task x 4 samples
     assert {r["task_id"] for r in runs} == {"t0"}
+    capsys.readouterr()
     assert rq1.main(argv + ["--analyze"]) == 0
+    printed = capsys.readouterr().out
+    assert "Caveat:" in printed and "T = 0.7" in printed and "expected single-sample accuracy" in printed
+    assert "expected single-sample accuracy at T = 0.7" in (out / "summary.md").read_text()
     assert (out / "summary.md").exists() and (out / "acc_vs_cost.png").exists()
 
 
-def test_fake_requires_out(tmp_path):
+def test_fake_option_removed():
     with pytest.raises(SystemExit):
         rq1.main([str(ROOT / "experiments" / "rq1.yaml"), "--fake", "--limit", "1"], tasks=TASKS)
+
+
+def test_run_record_format_is_resume_compatible(tmp_path):
+    """The live RQ1 run resumes from runs.jsonl: keep the record keys and the sampling."""
+    cfg = small_cfg(models=["m"], harnesses=["cot"])
+    rq1.run(cfg, TASKS[:1], tmp_path, CountingBackend(), sandbox=fake_sandbox, log=lambda s: None)
+    r = read(tmp_path / "runs.jsonl")[0]
+    assert list(r) == ["model", "harness", "task_id", "sample", "seed", "temperature", "correct", "answer",
+                       "calls", "prompt_tokens", "completion_tokens", "sandbox_runs", "budget_exhausted",
+                       "time_s", "error", "timestamp", "trace"]
+    full = rq1.load_config(ROOT / "experiments" / "rq1.yaml")
+    assert (full["temperature"], full["n_samples"], full["seed_base"], full["seed_stride"]) == (0.7, 4, 0, 1000)

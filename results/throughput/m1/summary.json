@@ -1,0 +1,353 @@
+{
+  "split": "gsm_hard/search",
+  "harnesses": [
+    "zero_shot",
+    "cot",
+    "pot",
+    "react_python",
+    "reflexion",
+    "plan_and_execute"
+  ],
+  "models": [
+    {
+      "model": "qwen3:0.6b",
+      "cold_load_s": 0.54717825,
+      "tasks": 26,
+      "wall_s": 246.28477220900822,
+      "calls": 233,
+      "failed_calls": 2,
+      "calls_per_s": 0.9460593032616155,
+      "prompt_tokens": 48770,
+      "gen_tokens": 32144,
+      "prompt_tok_per_s": 3134.4466825136433,
+      "gen_tok_per_s": 145.7550142197272,
+      "mean_call_s": 1.0428218209702884,
+      "mean_gen_tokens_per_call": 137.95708154506437,
+      "mean_prompt_tokens_per_call": 209.31330472103005,
+      "overhead_share": 0.013428714626839922,
+      "harnesses": {
+        "zero_shot": {
+          "tasks": 26,
+          "accuracy": 0.0,
+          "calls_per_task": 1.0,
+          "prompt_tokens_per_task": 101.26923076923077,
+          "gen_tokens_per_task": 24.615384615384617,
+          "tokens_per_task": 125.88461538461539,
+          "sandbox_runs_per_task": 0.0,
+          "time_s_per_task": 0.22828894546882322,
+          "errors": 0
+        },
+        "cot": {
+          "tasks": 26,
+          "accuracy": 0.19230769230769232,
+          "calls_per_task": 1.0,
+          "prompt_tokens_per_task": 107.26923076923077,
+          "gen_tokens_per_task": 222.34615384615384,
+          "tokens_per_task": 329.61538461538464,
+          "sandbox_runs_per_task": 0.0,
+          "time_s_per_task": 1.5875106234184035,
+          "errors": 0
+        },
+        "pot": {
+          "tasks": 26,
+          "accuracy": 0.2692307692307692,
+          "calls_per_task": 1.0,
+          "prompt_tokens_per_task": 110.26923076923077,
+          "gen_tokens_per_task": 100.53846153846153,
+          "tokens_per_task": 210.80769230769232,
+          "sandbox_runs_per_task": 1.0,
+          "time_s_per_task": 0.7865464566768003,
+          "errors": 0
+        },
+        "react_python": {
+          "tasks": 26,
+          "accuracy": 0.15384615384615385,
+          "calls_per_task": 1.9615384615384615,
+          "prompt_tokens_per_task": 717.6923076923077,
+          "gen_tokens_per_task": 242.96153846153845,
+          "tokens_per_task": 960.6538461538462,
+          "sandbox_runs_per_task": 1.0384615384615385,
+          "time_s_per_task": 2.105890435856194,
+          "errors": 2
+        },
+        "reflexion": {
+          "tasks": 26,
+          "accuracy": 0.19230769230769232,
+          "calls_per_task": 2.0,
+          "prompt_tokens_per_task": 463.15384615384613,
+          "gen_tokens_per_task": 387.96153846153845,
+          "tokens_per_task": 851.1153846153846,
+          "sandbox_runs_per_task": 0.0,
+          "time_s_per_task": 2.852558953454718,
+          "errors": 0
+        },
+        "plan_and_execute": {
+          "tasks": 26,
+          "accuracy": 0.07692307692307693,
+          "calls_per_task": 2.0,
+          "prompt_tokens_per_task": 376.11538461538464,
+          "gen_tokens_per_task": 257.88461538461536,
+          "tokens_per_task": 634.0,
+          "sandbox_runs_per_task": 0.0,
+          "time_s_per_task": 1.9108394919625984,
+          "errors": 0
+        }
+      }
+    },
+    {
+      "model": "qwen3:1.7b",
+      "cold_load_s": 1.2985855,
+      "tasks": 12,
+      "wall_s": 399.93937737494707,
+      "calls": 106,
+      "failed_calls": 0,
+      "calls_per_s": 0.265040168576909,
+      "prompt_tokens": 23228,
+      "gen_tokens": 22875,
+      "prompt_tok_per_s": 678.0988267452329,
+      "gen_tok_per_s": 63.37837896338356,
+      "mean_call_s": 3.754452257462264,
+      "mean_gen_tokens_per_call": 215.80188679245282,
+      "mean_prompt_tokens_per_call": 219.1320754716981,
+      "overhead_share": 0.004919340768244851,
+      "harnesses": {
+        "zero_shot": {
+          "tasks": 12,
+          "accuracy": 0.08333333333333333,
+          "calls_per_task": 1.0,
+          "prompt_tokens_per_task": 103.83333333333333,
+          "gen_tokens_per_task": 14.166666666666666,
+          "tokens_per_task": 118.0,
+          "sandbox_runs_per_task": 0.0,
+          "time_s_per_task": 0.4284284756577108,
+          "errors": 0
+        },
+        "cot": {
+          "tasks": 12,
+          "accuracy": 0.3333333333333333,
+          "calls_per_task": 1.0,
+          "prompt_tokens_per_task": 109.83333333333333,
+          "gen_tokens_per_task": 417.6666666666667,
+          "tokens_per_task": 527.5,
+          "sandbox_runs_per_task": 0.0,
+          "time_s_per_task": 6.82127538875405,
+          "errors": 0
+        },
+        "pot": {
+          "tasks": 12,
+          "accuracy": 0.4166666666666667,
+          "calls_per_task": 1.0,
+          "prompt_tokens_per_task": 112.83333333333333,
+          "gen_tokens_per_task": 90.83333333333333,
+          "tokens_per_task": 203.66666666666666,
+          "sandbox_runs_per_task": 1.0,
+          "time_s_per_task": 1.7340594792622142,
+          "errors": 0
+        },
+        "react_python": {
+          "tasks": 12,
+          "accuracy": 0.4166666666666667,
+          "calls_per_task": 1.8333333333333333,
+          "prompt_tokens_per_task": 522.0833333333334,
+          "gen_tokens_per_task": 235.5,
+          "tokens_per_task": 757.5833333333334,
+          "sandbox_runs_per_task": 0.8333333333333334,
+          "time_s_per_task": 4.364015156247963,
+          "errors": 0
+        },
+        "reflexion": {
+          "tasks": 12,
+          "accuracy": 0.3333333333333333,
+          "calls_per_task": 2.0,
+          "prompt_tokens_per_task": 664.3333333333334,
+          "gen_tokens_per_task": 760.6666666666666,
+          "tokens_per_task": 1425.0,
+          "sandbox_runs_per_task": 0.0,
+          "time_s_per_task": 13.281410448068831,
+          "errors": 0
+        },
+        "plan_and_execute": {
+          "tasks": 12,
+          "accuracy": 0.3333333333333333,
+          "calls_per_task": 2.0,
+          "prompt_tokens_per_task": 422.75,
+          "gen_tokens_per_task": 387.4166666666667,
+          "tokens_per_task": 810.1666666666666,
+          "sandbox_runs_per_task": 0.0,
+          "time_s_per_task": 6.697655985888559,
+          "errors": 0
+        }
+      }
+    },
+    {
+      "model": "qwen3:4b",
+      "cold_load_s": 2.07077225,
+      "tasks": 3,
+      "wall_s": 788.5882568749366,
+      "calls": 29,
+      "failed_calls": 0,
+      "calls_per_s": 0.03677457754053159,
+      "prompt_tokens": 12575,
+      "gen_tokens": 21002,
+      "prompt_tok_per_s": 233.6324361117008,
+      "gen_tok_per_s": 28.70010536326147,
+      "mean_call_s": 27.177908122034484,
+      "mean_gen_tokens_per_call": 724.2068965517242,
+      "mean_prompt_tokens_per_call": 433.62068965517244,
+      "overhead_share": 0.0005439103767995723,
+      "harnesses": {
+        "zero_shot": {
+          "tasks": 3,
+          "accuracy": 0.0,
+          "calls_per_task": 1.0,
+          "prompt_tokens_per_task": 103.66666666666667,
+          "gen_tokens_per_task": 128.0,
+          "tokens_per_task": 231.66666666666666,
+          "sandbox_runs_per_task": 0.0,
+          "time_s_per_task": 4.468958736319716,
+          "errors": 0
+        },
+        "cot": {
+          "tasks": 3,
+          "accuracy": 0.3333333333333333,
+          "calls_per_task": 1.0,
+          "prompt_tokens_per_task": 109.66666666666667,
+          "gen_tokens_per_task": 1024.0,
+          "tokens_per_task": 1133.6666666666667,
+          "sandbox_runs_per_task": 0.0,
+          "time_s_per_task": 35.67234041669872,
+          "errors": 0
+        },
+        "pot": {
+          "tasks": 3,
+          "accuracy": 0.3333333333333333,
+          "calls_per_task": 1.0,
+          "prompt_tokens_per_task": 112.66666666666667,
+          "gen_tokens_per_task": 768.0,
+          "tokens_per_task": 880.6666666666666,
+          "sandbox_runs_per_task": 0.0,
+          "time_s_per_task": 26.804505860976253,
+          "errors": 0
+        },
+        "react_python": {
+          "tasks": 3,
+          "accuracy": 0.0,
+          "calls_per_task": 1.0,
+          "prompt_tokens_per_task": 153.66666666666666,
+          "gen_tokens_per_task": 768.0,
+          "tokens_per_task": 921.6666666666666,
+          "sandbox_runs_per_task": 0.0,
+          "time_s_per_task": 27.218079791675944,
+          "errors": 0
+        },
+        "reflexion": {
+          "tasks": 3,
+          "accuracy": 1.0,
+          "calls_per_task": 3.6666666666666665,
+          "prompt_tokens_per_task": 3197.6666666666665,
+          "gen_tokens_per_task": 3200.3333333333335,
+          "tokens_per_task": 6398.0,
+          "sandbox_runs_per_task": 0.0,
+          "time_s_per_task": 128.6261535139832,
+          "errors": 0
+        },
+        "plan_and_execute": {
+          "tasks": 3,
+          "accuracy": 1.0,
+          "calls_per_task": 2.0,
+          "prompt_tokens_per_task": 514.3333333333334,
+          "gen_tokens_per_task": 1112.3333333333333,
+          "tokens_per_task": 1626.6666666666667,
+          "sandbox_runs_per_task": 0.0,
+          "time_s_per_task": 40.06924712467784,
+          "errors": 0
+        }
+      }
+    },
+    {
+      "model": "qwen3:8b",
+      "cold_load_s": 5.080857,
+      "tasks": 6,
+      "wall_s": 779.1099015420768,
+      "calls": 60,
+      "failed_calls": 1,
+      "calls_per_s": 0.07701095812188137,
+      "prompt_tokens": 13740,
+      "gen_tokens": 10547,
+      "prompt_tok_per_s": 155.56268205235185,
+      "gen_tok_per_s": 15.572632832581245,
+      "mean_call_s": 12.954557379150184,
+      "mean_gen_tokens_per_call": 175.78333333333333,
+      "mean_prompt_tokens_per_call": 229.0,
+      "overhead_share": 0.0023571241867557102,
+      "harnesses": {
+        "zero_shot": {
+          "tasks": 6,
+          "accuracy": 0.0,
+          "calls_per_task": 1.0,
+          "prompt_tokens_per_task": 86.66666666666667,
+          "gen_tokens_per_task": 9.333333333333334,
+          "tokens_per_task": 96.0,
+          "sandbox_runs_per_task": 0.0,
+          "time_s_per_task": 2.782476249810619,
+          "errors": 1
+        },
+        "cot": {
+          "tasks": 6,
+          "accuracy": 0.6666666666666666,
+          "calls_per_task": 1.0,
+          "prompt_tokens_per_task": 107.83333333333333,
+          "gen_tokens_per_task": 346.6666666666667,
+          "tokens_per_task": 454.5,
+          "sandbox_runs_per_task": 0.0,
+          "time_s_per_task": 23.0899037081593,
+          "errors": 0
+        },
+        "pot": {
+          "tasks": 6,
+          "accuracy": 0.6666666666666666,
+          "calls_per_task": 1.0,
+          "prompt_tokens_per_task": 110.83333333333333,
+          "gen_tokens_per_task": 105.0,
+          "tokens_per_task": 215.83333333333334,
+          "sandbox_runs_per_task": 1.0,
+          "time_s_per_task": 7.821080458641518,
+          "errors": 0
+        },
+        "react_python": {
+          "tasks": 6,
+          "accuracy": 0.6666666666666666,
+          "calls_per_task": 2.6666666666666665,
+          "prompt_tokens_per_task": 859.8333333333334,
+          "gen_tokens_per_task": 215.66666666666666,
+          "tokens_per_task": 1075.5,
+          "sandbox_runs_per_task": 1.6666666666666667,
+          "time_s_per_task": 18.405587312493783,
+          "errors": 0
+        },
+        "reflexion": {
+          "tasks": 6,
+          "accuracy": 0.6666666666666666,
+          "calls_per_task": 2.3333333333333335,
+          "prompt_tokens_per_task": 782.3333333333334,
+          "gen_tokens_per_task": 720.6666666666666,
+          "tokens_per_task": 1503.0,
+          "sandbox_runs_per_task": 0.0,
+          "time_s_per_task": 52.17394861802071,
+          "errors": 0
+        },
+        "plan_and_execute": {
+          "tasks": 6,
+          "accuracy": 0.5,
+          "calls_per_task": 2.0,
+          "prompt_tokens_per_task": 342.5,
+          "gen_tokens_per_task": 360.5,
+          "tokens_per_task": 703.0,
+          "sandbox_runs_per_task": 0.0,
+          "time_s_per_task": 25.575845180661418,
+          "errors": 0
+        }
+      }
+    }
+  ]
+}

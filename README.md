@@ -93,6 +93,28 @@ harnesses = load_all()          # {name: genotype}, validated
 with `qwen3:1.7b` and logs to `results/sanity/<timestamp>/` (`calls.jsonl`,
 `runs.jsonl`).
 
+## NSGA-II evolution (`src/evo/nsga2.py`, `experiments/evolve.py`)
+
+Objectives: accuracy on the search minibatch (max) and cost per task (min;
+`cost_metric: calls | tokens`). The population is seeded with the baselines
+(or `init: random`); each offspring comes from one operator drawn from
+`operator_probs` (classical / LLM mutation and crossover; LLM operators get
+the parent's failed traces). One minibatch per generation, survivors are
+re-evaluated on it, fitness is cached per (genotype hash, task). The final
+harness is the best on val among the last Pareto front.
+
+```bash
+uv run python experiments/evolve.py experiments/pilot_1.7b.yaml          # new run
+uv run python experiments/evolve.py --resume results/evolve/<run_id>     # continue
+uv run python experiments/evolve.py --plot results/evolve/<run_id>       # redraw fitness_curve.png
+```
+
+The run directory holds `generations.jsonl` (population, objectives, ranks,
+operators, Claude spend per generation), `evaluations.jsonl`, `calls.jsonl`
+(executor), `mutator_calls.jsonl` (Claude), `final.json`, `best.yaml`,
+`fitness_curve.png` and `checkpoint.pkl`. Claude spend is capped per run
+(`claude.run_cap_usd`, default $3) and globally ($30).
+
 ## Setup
 
 Requires [uv](https://docs.astral.sh/uv/) and [Ollama](https://ollama.com/).

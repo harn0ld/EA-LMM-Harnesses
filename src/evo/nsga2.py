@@ -1,0 +1,689 @@
+"""NSGA-II over harness genotypes: accuracy (max) x cost (min).
+
+Deb et al. 2002 (fast non-dominated sort, crowding distance, (mu + lambda)
+elitist selection), adapted to tree genotypes (see `docs/plan.md`):
+
+- Objectives, both minimized internally: f1 = -accuracy on the search
+  minibatch, f2 = cost per task (`cost_metric`: mean model calls or mean
+  tokens per task).
+- Initial population: the hand-made baselines (`init="baselines"`, filled
+  up with classical mutants if `pop_size` is larger) or random genotypes
+  (`init="random"`).
+- Variation: one operator per offspring, drawn from `operator_probs`
+  (classical_mutation, classical_crossover, llm_mutation, llm_crossover).
+  The LLM operators get failed traces from the parent's latest evaluation.
+  When the Claude budget runs out (`BudgetExceeded`) the LLM operators are
+  switched off for the rest of the run and classical ones are used instead.
+- Fixed minibatch per generation (drawn from the search split). At the start
+  of each generation the survivors (elite) are re-evaluated on the new
+  minibatch, so parents and offspring are compared on the same tasks.
+- Fitness is cached per (genotype hash, task id): duplicates and
+  re-evaluations on overlapping tasks cost nothing.
+- Final selection: the Pareto front (rank 0) of the last population is
+  evaluated on the val split; the best val accuracy wins (ties: lower cost).
+
+Outputs in `out_dir`:
+  generations.jsonl   one record per generation (population genotypes,
+                      objectives, front ranks, crowding, operator, parents,
+                      offspring, Claude spend so far)
+  evaluations.jsonl   one record per (genotype, task) actually run
+  final.json, best.yaml   val results of the front and the selected harness
+  checkpoint.pkl      state after the last finished generation (resume)
+
+Model calls are logged by the clients' `CallLogger`s (see experiments/evolve.py).
+"""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import math
+import pickle
+import random
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Sequence
+
+from eval.scoring import score
+from eval.tasks import Task
+from evo.budget import BudgetExceeded
+from evo.operators import (
+    add_block,
+    classical_mutation,
+    mutate_params,
+    new_block,
+    subtree_crossover,
+)
+from harness.client import ModelClient
+from harness.dsl import Genotype, to_yaml, validate, with_defaults
+from harness.interpreter import RunResult, run_harness
+from harness.sandbox import run_python
+
+OPERATORS = ("classical_mutation", "classical_crossover", "llm_mutation", "llm_crossover")
+LLM_OPERATORS = ("llm_mutation", "llm_crossover")
+COST_METRICS = ("calls", "tokens")
+
+# --- pure NSGA-II ----------------------------------------------------------------------
+
+
+def dominates(a: Sequence[float], b: Sequence[float]) -> bool:
+    """`a` dominates `b` (minimization): no worse in all, better in at least one."""
+    return all(x <= y for x, y in zip(a, b)) and any(x < y for x, y in zip(a, b))
+
+
+def non_dominated_sort(objectives: Sequence[Sequence[float]]) -> list[list[int]]:
+    """Fast non-dominated sort. Returns fronts as lists of indices, best first."""
+    n = len(objectives)
+    dominated_by: list[list[int]] = [[] for _ in range(n)]  # S[p]
+    count = [0] * n  # n[p]
+    fronts: list[list[int]] = [[]]
+    for p in range(n):
+        for q in range(n):
+            if p == q:
+                continue
+            if dominates(objectives[p], objectives[q]):
+                dominated_by[p].append(q)
+            elif dominates(objectives[q], objectives[p]):
+                count[p] += 1
+        if count[p] == 0:
+            fronts[0].append(p)
+    i = 0
+    while fronts[i]:
+        nxt: list[int] = []
+        for p in fronts[i]:
+            for q in dominated_by[p]:
+                count[q] -= 1
+                if count[q] == 0:
+                    nxt.append(q)
+        i += 1
+        fronts.append(nxt)
+    return fronts[:-1]
+
+
+def crowding_distance(objectives: Sequence[Sequence[float]], front: Sequence[int]) -> dict[int, float]:
+    """Crowding distance of each index in `front` (boundary points get inf)."""
+    dist = {p: 0.0 for p in front}
+    if len(front) <= 2:
+        return {p: math.inf for p in front}
+    for m in range(len(objectives[front[0]])):
+        order = sorted(front, key=lambda p: objectives[p][m])
+        lo, hi = objectives[order[0]][m], objectives[order[-1]][m]
+        dist[order[0]] = dist[order[-1]] = math.inf
+        if hi == lo:
+            continue
+        for j in range(1, len(order) - 1):
+            dist[order[j]] += (objectives[order[j + 1]][m] - objectives[order[j - 1]][m]) / (hi - lo)
+    return dist
+
+
+def rank_and_crowding(objectives: Sequence[Sequence[float]]) -> tuple[list[int], list[float]]:
+    """Front rank and crowding distance for every index."""
+    rank = [0] * len(objectives)
+    crowd = [0.0] * len(objectives)
+    for r, front in enumerate(non_dominated_sort(objectives)):
+        for p, d in crowding_distance(objectives, front).items():
+            rank[p], crowd[p] = r, d
+    return rank, crowd
+
+
+def select_survivors(objectives: Sequence[Sequence[float]], n: int) -> list[int]:
+    """Elitist NSGA-II environmental selection of `n` indices."""
+    chosen: list[int] = []
+    for front in non_dominated_sort(objectives):
+        if len(chosen) + len(front) <= n:
+            chosen += front
+        else:
+            dist = crowding_distance(objectives, front)
+            chosen += sorted(front, key=lambda p: -dist[p])[: n - len(chosen)]
+            break
+    return chosen
+
+
+def crowded_better(rank_a: int, crowd_a: float, rank_b: int, crowd_b: float) -> bool | None:
+    """Crowded-comparison operator: True if a < b, False if b < a, None if tied."""
+    if rank_a != rank_b:
+        return rank_a < rank_b
+    if crowd_a != crowd_b:
+        return crowd_a > crowd_b
+    return None
+
+
+# --- genotypes -------------------------------------------------------------------------
+
+
+def genotype_hash(genotype: Genotype) -> str:
+    """Hash of the canonical JSON of the genotype with defaults filled in.
+
+    The `name` is ignored: it does not change behaviour.
+    """
+    g = with_defaults(genotype)
+    g.pop("name", None)
+    blob = json.dumps(g, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
+def random_genotype(rng: random.Random, *, max_attempts: int = 50) -> Genotype:
+    """A random valid genotype: a seq of 1-3 random leaves, maybe wrapped, params mutated."""
+    for _ in range(max_attempts):
+        steps = [new_block(rng) for _ in range(rng.randint(1, 3))]
+        # A harness must produce a draft: start with a model block that answers.
+        if steps[0]["type"] not in ("cot", "run_python"):
+            steps.insert(0, new_block(rng, rng.choice(("cot", "run_python"))))
+        g: Genotype = {"name": "random", "body": steps[0] if len(steps) == 1 else {"type": "seq", "steps": steps}}
+        if rng.random() < 0.5:
+            g = add_block(g, rng)
+        g = mutate_params(g, rng, n=rng.randint(1, 3))
+        if not validate(g):
+            return g
+    raise RuntimeError("could not draw a valid random genotype")
+
+
+# --- fitness ---------------------------------------------------------------------------
+
+
+@dataclass
+class TaskEval:
+    correct: bool
+    calls: int
+    tokens: int
+    latency_s: float
+    run: RunResult | None = None  # kept only for wrong answers (failure traces)
+
+
+@dataclass
+class Fitness:
+    accuracy: float
+    mean_calls: float
+    mean_tokens: float
+    mean_latency_s: float
+    n_tasks: int
+
+    def cost(self, metric: str) -> float:
+        return self.mean_calls if metric == "calls" else self.mean_tokens
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "accuracy": self.accuracy,
+            "mean_calls": self.mean_calls,
+            "mean_tokens": self.mean_tokens,
+            "mean_latency_s": self.mean_latency_s,
+            "n_tasks": self.n_tasks,
+        }
+
+
+class Evaluator:
+    """Runs genotypes on tasks with the executor client; caches per (hash, task id).
+
+    The interpreter only gets `task.problem()`; scoring happens here.
+    """
+
+    def __init__(
+        self,
+        client: ModelClient,
+        *,
+        seed: int = 0,
+        sandbox: Callable[..., Any] = run_python,
+        log_path: str | Path | None = None,
+        run_id: str | None = None,
+    ) -> None:
+        self.client = client
+        self.seed = seed
+        self.sandbox = sandbox
+        self.log_path = Path(log_path) if log_path else None
+        self.run_id = run_id
+        self.cache: dict[tuple[str, str], TaskEval] = {}
+        self.runs = 0  # harness runs actually executed (not cached)
+
+    def evaluate(
+        self,
+        genotype: Genotype,
+        tasks: Sequence[Task],
+        *,
+        context: dict[str, Any] | None = None,
+    ) -> tuple[Fitness, list[RunResult]]:
+        """Fitness of `genotype` on `tasks` and the runs it got wrong."""
+        h = genotype_hash(genotype)
+        evals: list[TaskEval] = []
+        for task in tasks:
+            key = (h, task.id)
+            if key not in self.cache:
+                ctx = {"run": self.run_id, "genotype": h[:12], "task": task.id, **(context or {})}
+                res = run_harness(genotype, task.problem(), self.client, sandbox=self.sandbox,
+                                  seed=self.seed, context=ctx)
+                ok = bool(score(task, res.answer))
+                self.cache[key] = TaskEval(ok, res.calls, res.total_tokens, res.latency_s,
+                                           None if ok else res)
+                self.runs += 1
+                self._log(ctx, ok, res)
+            evals.append(self.cache[key])
+        n = len(evals)
+        fit = Fitness(
+            accuracy=sum(e.correct for e in evals) / n if n else 0.0,
+            mean_calls=sum(e.calls for e in evals) / n if n else 0.0,
+            mean_tokens=sum(e.tokens for e in evals) / n if n else 0.0,
+            mean_latency_s=sum(e.latency_s for e in evals) / n if n else 0.0,
+            n_tasks=n,
+        )
+        return fit, [e.run for e in evals if e.run is not None]
+
+    def _log(self, ctx: dict[str, Any], ok: bool, res: RunResult) -> None:
+        if self.log_path is None:
+            return
+        rec = {**ctx, "correct": ok, "calls": res.calls, "tokens": res.total_tokens,
+               "latency_s": res.latency_s, "sandbox_runs": res.sandbox_runs,
+               "budget_exhausted": res.budget_exhausted, "answer": res.answer[-500:]}
+        with self.log_path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(rec, ensure_ascii=False, default=str) + "\n")
+
+
+# --- the algorithm ---------------------------------------------------------------------
+
+
+@dataclass
+class NSGA2Config:
+    pop_size: int = 8
+    generations: int = 5
+    minibatch_size: int = 15
+    seed: int = 0
+    cost_metric: str = "calls"  # "calls" | "tokens"
+    init: str = "baselines"  # "baselines" | "random"
+    operator_probs: dict[str, float] = field(
+        default_factory=lambda: {
+            "classical_mutation": 0.35,
+            "classical_crossover": 0.15,
+            "llm_mutation": 0.35,
+            "llm_crossover": 0.15,
+        }
+    )
+    novelty_attempts: int = 5  # tries to get an offspring not already in P or Q
+    val_size: int | None = None  # first n val tasks for final selection (None = all)
+    val_max_candidates: int | None = None  # front members evaluated on val (None = all)
+
+    def __post_init__(self) -> None:
+        if self.cost_metric not in COST_METRICS:
+            raise ValueError(f"cost_metric must be one of {COST_METRICS}")
+        if self.init not in ("baselines", "random"):
+            raise ValueError("init must be 'baselines' or 'random'")
+        unknown = set(self.operator_probs) - set(OPERATORS)
+        if unknown:
+            raise ValueError(f"unknown operators {sorted(unknown)}; known: {OPERATORS}")
+        if any(p < 0 for p in self.operator_probs.values()) or sum(self.operator_probs.values()) <= 0:
+            raise ValueError("operator_probs must be non-negative with a positive sum")
+        if self.pop_size < 2 or self.generations < 0 or self.minibatch_size < 1:
+            raise ValueError("need pop_size >= 2, generations >= 0, minibatch_size >= 1")
+
+
+@dataclass
+class Individual:
+    id: str
+    genotype: Genotype
+    hash: str
+    born: int
+    operator: str  # "seed:<name>", "random", or the variation operator used
+    parents: list[str] = field(default_factory=list)
+    fitness: Fitness | None = None
+    failures: list[RunResult] = field(default_factory=list)
+    rank: int = 0
+    crowding: float = 0.0
+
+    def objectives(self, metric: str) -> tuple[float, float]:
+        assert self.fitness is not None
+        return (-self.fitness.accuracy, self.fitness.cost(metric))
+
+    def to_log(self, metric: str) -> dict[str, Any]:
+        fit = self.fitness
+        return {
+            "id": self.id,
+            "hash": self.hash,
+            "born": self.born,
+            "operator": self.operator,
+            "parents": self.parents,
+            "accuracy": fit.accuracy if fit else None,
+            "cost": fit.cost(metric) if fit else None,
+            "fitness": fit.to_dict() if fit else None,
+            "rank": self.rank,
+            "crowding": None if math.isinf(self.crowding) else self.crowding,
+            "genotype": self.genotype,
+        }
+
+
+class NSGA2:
+    """One NSGA-II run. `llm_ops` is an `evo.llm_operators.LLMOperators` (or None:
+    LLM operators are then disabled). `spend` returns the Claude spend so far (USD)."""
+
+    def __init__(
+        self,
+        config: NSGA2Config,
+        evaluator: Evaluator,
+        search_tasks: Sequence[Task],
+        *,
+        val_tasks: Sequence[Task] = (),
+        seeds: dict[str, Genotype] | None = None,
+        llm_ops: Any | None = None,
+        out_dir: str | Path,
+        spend: Callable[[], float] | None = None,
+        run_id: str | None = None,
+        log: Callable[[str], None] = print,
+    ) -> None:
+        self.cfg = config
+        self.evaluator = evaluator
+        self.search_tasks = list(search_tasks)
+        self.val_tasks = list(val_tasks)
+        self.seeds = dict(seeds or {})
+        self.llm_ops = llm_ops
+        self.out_dir = Path(out_dir)
+        self.out_dir.mkdir(parents=True, exist_ok=True)
+        self.spend = spend or (lambda: 0.0)
+        self.run_id = run_id
+        self.say = log
+        self.rng = random.Random(config.seed)
+        if llm_ops is not None:
+            llm_ops.rng = self.rng  # one RNG for the whole run (checkpointed)
+        self.llm_enabled = llm_ops is not None
+        self.population: list[Individual] = []
+        self.gen = -1  # last finished generation
+        self.next_id = 0
+        self.t0 = time.monotonic()
+
+    # -- paths
+    @property
+    def gen_log(self) -> Path:
+        return self.out_dir / "generations.jsonl"
+
+    @property
+    def checkpoint_path(self) -> Path:
+        return self.out_dir / "checkpoint.pkl"
+
+    # -- helpers
+    def _new_id(self, gen: int) -> str:
+        self.next_id += 1
+        return f"g{gen}-{self.next_id}"
+
+    def _individual(self, g: Genotype, gen: int, operator: str, parents: list[str]) -> Individual:
+        g = copy.deepcopy(g)
+        iid = self._new_id(gen)
+        g["name"] = iid
+        return Individual(iid, g, genotype_hash(g), gen, operator, parents)
+
+    def _minibatch(self) -> list[Task]:
+        k = self.cfg.minibatch_size
+        if k >= len(self.search_tasks):
+            return list(self.search_tasks)
+        return self.rng.sample(self.search_tasks, k)
+
+    def _evaluate(self, inds: Sequence[Individual], tasks: Sequence[Task], gen: int, phase: str) -> None:
+        for ind in inds:
+            ind.fitness, ind.failures = self.evaluator.evaluate(
+                ind.genotype, tasks, context={"gen": gen, "ind": ind.id, "phase": phase}
+            )
+
+    def _rank(self, inds: Sequence[Individual]) -> None:
+        objs = [i.objectives(self.cfg.cost_metric) for i in inds]
+        rank, crowd = rank_and_crowding(objs)
+        for ind, r, c in zip(inds, rank, crowd):
+            ind.rank, ind.crowding = r, c
+
+    def _tournament(self, pop: Sequence[Individual]) -> Individual:
+        a, b = self.rng.sample(list(pop), 2) if len(pop) > 1 else (pop[0], pop[0])
+        better = crowded_better(a.rank, a.crowding, b.rank, b.crowding)
+        if better is None:
+            return self.rng.choice((a, b))
+        return a if better else b
+
+    def _pick_operator(self) -> str:
+        probs = {k: v for k, v in self.cfg.operator_probs.items() if v > 0}
+        if not self.llm_enabled:
+            probs = {k: v for k, v in probs.items() if k not in LLM_OPERATORS}
+            if not probs:  # only LLM operators were configured
+                probs = {"classical_mutation": 1.0}
+        names = list(probs)
+        return self.rng.choices(names, weights=[probs[n] for n in names])[0]
+
+    def _vary(self, op: str, p1: Individual, p2: Individual, gen: int) -> tuple[Genotype, str]:
+        """One offspring genotype and the operator label (with fallbacks)."""
+        if op in LLM_OPERATORS and self.llm_enabled:
+            ctx = {"run": self.run_id, "gen": gen, "parents": [p1.id, p2.id]}
+            try:
+                if op == "llm_mutation":
+                    out = self.llm_ops.mutate(p1.genotype, failures=p1.failures, context=ctx)
+                else:
+                    out = self.llm_ops.crossover(p1.genotype, p2.genotype, p1.failures, p2.failures,
+                                                 context=ctx)
+            except BudgetExceeded as exc:
+                self.llm_enabled = False
+                self.say(f"[nsga2] Claude budget reached, LLM operators off: {exc}")
+                op = "classical_mutation" if op == "llm_mutation" else "classical_crossover"
+                return self._vary(op, p1, p2, gen)[0], f"{op}(budget)"
+            return out.genotype, op if out.source == "llm" else f"{op}(fallback)"
+        if op in LLM_OPERATORS:  # disabled
+            op = "classical_mutation" if op == "llm_mutation" else "classical_crossover"
+        if op == "classical_crossover":
+            return subtree_crossover(p1.genotype, p2.genotype, self.rng), op
+        return classical_mutation(p1.genotype, self.rng), op
+
+    def _offspring(self, gen: int) -> list[Individual]:
+        seen = {i.hash for i in self.population}
+        out: list[Individual] = []
+        while len(out) < self.cfg.pop_size:
+            p1, p2 = self._tournament(self.population), self._tournament(self.population)
+            op = self._pick_operator()
+            child, label = self._vary(op, p1, p2, gen)
+            parents = [p1.id] if "mutation" in label else [p1.id, p2.id]
+            tries = 0
+            # Duplicates waste evaluations: push them away with cheap classical mutations.
+            while genotype_hash(child) in seen and tries < self.cfg.novelty_attempts:
+                child = classical_mutation(child, self.rng)
+                tries += 1
+            if tries:
+                label += f"+novelty{tries}"
+            ind = self._individual(child, gen, label, parents)
+            seen.add(ind.hash)
+            out.append(ind)
+        return out
+
+    def _init_population(self) -> list[Individual]:
+        pop: list[Individual] = []
+        seen: set[str] = set()
+
+        def add(g: Genotype, op: str, parents: list[str]) -> None:
+            ind = self._individual(g, 0, op, parents)
+            if ind.hash not in seen:
+                seen.add(ind.hash)
+                pop.append(ind)
+
+        if self.cfg.init == "baselines":
+            if not self.seeds:
+                raise ValueError("init='baselines' needs seed genotypes")
+            for name, g in list(self.seeds.items())[: self.cfg.pop_size]:
+                add(g, f"seed:{name}", [])
+            seeds = list(pop)
+            tries = 0
+            while len(pop) < self.cfg.pop_size and tries < 100 * self.cfg.pop_size:
+                base = seeds[tries % len(seeds)]
+                add(classical_mutation(base.genotype, self.rng), "init_mutation", [base.id])
+                tries += 1
+        else:
+            tries = 0
+            while len(pop) < self.cfg.pop_size and tries < 100 * self.cfg.pop_size:
+                add(random_genotype(self.rng), "random", [])
+                tries += 1
+        return pop
+
+    def _log_generation(self, gen: int, minibatch: Sequence[Task], offspring: Sequence[Individual]) -> None:
+        metric = self.cfg.cost_metric
+        accs = [i.fitness.accuracy for i in self.population]
+        costs = [i.fitness.cost(metric) for i in self.population]
+        rec = {
+            "gen": gen,
+            "run_id": self.run_id,
+            "elapsed_s": round(time.monotonic() - self.t0, 1),
+            "minibatch": [t.id for t in minibatch],
+            "cost_metric": metric,
+            "mean_accuracy": sum(accs) / len(accs),
+            "best_accuracy": max(accs),
+            "mean_cost": sum(costs) / len(costs),
+            "min_cost": min(costs),
+            "front_size": sum(1 for i in self.population if i.rank == 0),
+            "claude_spend_usd": self.spend(),
+            "llm_enabled": self.llm_enabled,
+            "harness_runs": self.evaluator.runs,
+            "population": [i.to_log(metric) for i in self.population],
+            "offspring": [i.to_log(metric) for i in offspring],
+        }
+        with self.gen_log.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(rec, ensure_ascii=False, default=str) + "\n")
+        self.say(
+            f"[nsga2] gen {gen}: best acc {rec['best_accuracy']:.3f}, mean acc {rec['mean_accuracy']:.3f}, "
+            f"mean {metric} {rec['mean_cost']:.2f}, front {rec['front_size']}, "
+            f"claude ${rec['claude_spend_usd']:.4f}, {rec['elapsed_s']:.0f}s"
+        )
+
+    def _checkpoint(self) -> None:
+        state = {
+            "gen": self.gen,
+            "population": self.population,
+            "next_id": self.next_id,
+            "rng": self.rng.getstate(),
+            "cache": self.evaluator.cache,
+            "runs": self.evaluator.runs,
+            "llm_enabled": self.llm_enabled,
+        }
+        tmp = self.checkpoint_path.with_suffix(".tmp")
+        with tmp.open("wb") as f:
+            pickle.dump(state, f)
+        tmp.replace(self.checkpoint_path)
+
+    def resume(self) -> bool:
+        """Load `checkpoint.pkl` from `out_dir` if present. Returns True if loaded."""
+        if not self.checkpoint_path.exists():
+            return False
+        with self.checkpoint_path.open("rb") as f:
+            state = pickle.load(f)
+        self.gen = state["gen"]
+        self.population = state["population"]
+        self.next_id = state["next_id"]
+        self.rng.setstate(state["rng"])
+        self.evaluator.cache = state["cache"]
+        self.evaluator.runs = state["runs"]
+        self.llm_enabled = state["llm_enabled"] and self.llm_ops is not None
+        self.say(f"[nsga2] resumed after generation {self.gen}")
+        return True
+
+    # -- main loop
+    def step(self) -> None:
+        """Run the next generation (generation 0 = initial population)."""
+        gen = self.gen + 1
+        minibatch = self._minibatch()
+        if gen == 0:
+            self.population = self._init_population()
+            self._evaluate(self.population, minibatch, gen, "search")
+            self._rank(self.population)
+            offspring: list[Individual] = []
+        else:
+            # Elite re-evaluation on this generation's minibatch.
+            self._evaluate(self.population, minibatch, gen, "search")
+            self._rank(self.population)
+            offspring = self._offspring(gen)
+            self._evaluate(offspring, minibatch, gen, "search")
+            pool: list[Individual] = []
+            seen: set[str] = set()
+            for ind in self.population + offspring:  # parents first: they win hash ties
+                if ind.hash not in seen:
+                    seen.add(ind.hash)
+                    pool.append(ind)
+            objs = [i.objectives(self.cfg.cost_metric) for i in pool]
+            keep = select_survivors(objs, self.cfg.pop_size)
+            self.population = [pool[k] for k in keep]
+            self._rank(self.population)
+        self.gen = gen
+        self._log_generation(gen, minibatch, offspring)
+        self._checkpoint()
+
+    def run(self) -> dict[str, Any]:
+        """Run (or continue) all generations, then the final val selection."""
+        while self.gen < self.cfg.generations:
+            self.step()
+        return self.select_final()
+
+    def pareto_front(self) -> list[Individual]:
+        return [i for i in self.population if i.rank == 0]
+
+    def select_final(self) -> dict[str, Any]:
+        """Evaluate the Pareto front on val; the best val accuracy (ties: lower cost) wins."""
+        metric = self.cfg.cost_metric
+        front = sorted(self.pareto_front(), key=lambda i: (-i.fitness.accuracy, i.fitness.cost(metric)))
+        if self.cfg.val_max_candidates:
+            front = front[: self.cfg.val_max_candidates]
+        val = self.val_tasks[: self.cfg.val_size] if self.cfg.val_size else self.val_tasks
+        rows = []
+        for ind in front:
+            vfit = None
+            if val:
+                vfit, _ = self.evaluator.evaluate(ind.genotype, val,
+                                                  context={"gen": self.gen, "ind": ind.id, "phase": "val"})
+            rows.append({"ind": ind, "val": vfit})
+        key = (lambda r: (-r["val"].accuracy, r["val"].cost(metric))) if val else (
+            lambda r: (-r["ind"].fitness.accuracy, r["ind"].fitness.cost(metric)))
+        best = min(rows, key=key)
+        result = {
+            "run_id": self.run_id,
+            "generations": self.gen,
+            "cost_metric": metric,
+            "val_tasks": [t.id for t in val],
+            "claude_spend_usd": self.spend(),
+            "harness_runs": self.evaluator.runs,
+            "best": {**best["ind"].to_log(metric), "val": best["val"].to_dict() if best["val"] else None},
+            "front": [
+                {**r["ind"].to_log(metric), "val": r["val"].to_dict() if r["val"] else None} for r in rows
+            ],
+        }
+        (self.out_dir / "final.json").write_text(json.dumps(result, indent=1, ensure_ascii=False) + "\n",
+                                                 encoding="utf-8")
+        (self.out_dir / "best.yaml").write_text(to_yaml(best["ind"].genotype), encoding="utf-8")
+        v = best["val"]
+        self.say(
+            f"[nsga2] selected {best['ind'].id} ({best['ind'].operator})"
+            + (f": val acc {v.accuracy:.3f}, mean {metric} {v.cost(metric):.2f}" if v else "")
+        )
+        return result
+
+
+def read_generations(path: str | Path) -> list[dict[str, Any]]:
+    with Path(path).open(encoding="utf-8") as f:
+        return [json.loads(line) for line in f if line.strip()]
+
+
+def plot_fitness(log_path: str | Path, out_path: str | Path | None = None) -> Path:
+    """Fitness curve from `generations.jsonl`: mean and best accuracy, mean and min cost."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    recs = read_generations(log_path)
+    if not recs:
+        raise ValueError(f"no generations in {log_path}")
+    out = Path(out_path) if out_path else Path(log_path).with_name("fitness_curve.png")
+    gens = [r["gen"] for r in recs]
+    metric = recs[0].get("cost_metric", "calls")
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10, 4))
+    ax1.plot(gens, [r["best_accuracy"] for r in recs], marker="o", label="best")
+    ax1.plot(gens, [r["mean_accuracy"] for r in recs], marker="o", label="mean")
+    ax1.set(xlabel="generation", ylabel="accuracy (search minibatch)", ylim=(0, 1),
+            title="Accuracy")
+    ax1.legend()
+    ax2.plot(gens, [r["min_cost"] for r in recs], marker="o", label="min")
+    ax2.plot(gens, [r["mean_cost"] for r in recs], marker="o", label="mean")
+    ax2.set(xlabel="generation", ylabel=f"mean {metric} per task", title="Cost")
+    ax2.legend()
+    for ax in (ax1, ax2):
+        ax.xaxis.get_major_locator().set_params(integer=True)
+        ax.grid(alpha=0.3)
+    run = recs[0].get("run_id") or ""
+    fig.suptitle(f"NSGA-II fitness {run}".strip())
+    fig.tight_layout()
+    fig.savefig(out, dpi=150)
+    plt.close(fig)
+    return out

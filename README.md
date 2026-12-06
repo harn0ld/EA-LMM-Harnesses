@@ -19,6 +19,31 @@ is with the builtin `eval()` function, and only inside a module that does
 `import eval`. Prefer `from eval import ...` or `import eval as ev` to keep the
 builtin usable.
 
+## Data and evaluation (`src/eval/`)
+
+```python
+from eval import load_split, score
+tasks = load_split("gsm_hard", "search")   # search 50 / val 100 / test 200
+tasks = load_split("game24", "test")       # test 100 (held-out transfer)
+ok = score(task, harness_output_text)      # -> bool
+```
+
+- Raw files are downloaded on first use into `data/raw/` (gitignored) from
+  pinned revisions and checked by SHA-256 (`eval.datasets.SOURCES`). Set
+  `EA_LMM_RAW_DIR` to use another cache directory.
+- The splits are committed in `data/splits/*.json` (task ids, seed, source
+  hash). Regenerate with `uv run python -m eval.make_splits`; a test checks
+  that the files match the saved seed.
+- **Gold answers stay in `eval`.** A `Task` carries the gold answer; the
+  harness interpreter only ever receives `task.problem()` (a `Problem` with
+  `id`, `dataset`, `question`) or the question string. Scoring happens in
+  `eval` after the harness returns its text. Never import `eval` from
+  generated harness code or the sandbox.
+- Answer convention: the model ends with `Final answer: <answer>` (a number
+  for GSM-Hard, an expression such as `(10 - 4) * (13 - 9)` for Game of 24).
+  Fallbacks and tolerances are documented in `eval/scoring.py`. Game of 24
+  answers are checked with an AST verifier, never with `eval()`.
+
 ## Setup
 
 Requires [uv](https://docs.astral.sh/uv/) and [Ollama](https://ollama.com/).

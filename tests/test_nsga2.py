@@ -19,6 +19,8 @@ from evo import budget as budget_mod
 from evo.nsga2 import (
     NSGA2,
     Evaluator,
+    Fitness,
+    Individual,
     NSGA2Config,
     crowding_distance,
     dominates,
@@ -151,6 +153,17 @@ def test_select_survivors_elitist_with_crowding():
     assert sorted(select_survivors(objs, 5)) == [0, 1, 2, 3, 4]
 
 
+def test_constraint_domination_puts_zero_accuracy_last():
+    # (acc 0, cost 0) would be non-dominated on cost alone (pilot g4-37 / g5-48)
+    objs = [(-0.0, 0.0), (-0.5, 1.0), (-0.6, 2.0), (-0.4, 3.0)]
+    viol = [1.0, 0.0, 0.0, 0.0]
+    assert [sorted(f) for f in non_dominated_sort(objs)] == [[0, 1, 2], [3]]
+    assert [sorted(f) for f in non_dominated_sort(objs, viol)] == [[1, 2], [3], [0]]
+    assert 0 not in select_survivors(objs, 3, viol)
+    # all infeasible: still a valid ordering (same violation -> one front)
+    assert [sorted(f) for f in non_dominated_sort(objs[:2], [1.0, 1.0])] == [[0, 1]]
+
+
 # --- genotypes and fitness -------------------------------------------------------------
 
 
@@ -249,6 +262,79 @@ def test_config_validation():
         NSGA2Config(cost_metric="time")
     with pytest.raises(ValueError):
         NSGA2Config(operator_probs={"magic": 1.0})
+
+
+def _ind(iid, acc, calls, phenotype):
+    g = {"name": iid, "body": {"type": "cot", "prompt": f"{iid} {{question}} {{answer_format}}"}}
+    ind = Individual(iid, g, genotype_hash(g), 0, "test")
+    ind.fitness = Fitness(acc, calls, 10.0 * calls, 0.0, 15, phenotype)
+    return ind
+
+
+def test_select_removes_phenotypic_duplicates_and_infeasible(tmp_path):
+    algo = make_algo(tmp_path, classical_only(pop_size=4))
+    pool = [
+        _ind("a", 0.333, 1.0, "P1"),  # parent
+        _ind("b", 0.333, 1.0, "P1"),  # g2-22-like: same behaviour as a
+        _ind("c", 0.333, 1.0, "P1"),
+        _ind("d", 0.467, 1.93, "P2"),
+        _ind("e", 0.467, 1.93, "P2"),  # g4-35-like duplicate of d
+        _ind("f", 0.0, 0.0, "P3"),  # degenerate: no answer, no cost
+        _ind("g", 0.2, 3.0, "P4"),  # distinct but dominated
+    ]
+    chosen = algo._select(pool)
+    assert [i.id for i in chosen] == ["a", "d", "g", "f"]  # uniques first, oldest copy kept
+    algo._rank(chosen)
+    assert {i.id for i in chosen if i.rank == 0} == {"a", "d"}
+    assert next(i for i in chosen if i.id == "f").rank == max(i.rank for i in chosen)
+    # too few distinct phenotypes: duplicates fill the remaining slots
+    algo.cfg.pop_size = 6
+    assert [i.id for i in algo._select(pool)][:4] == ["a", "d", "g", "f"]
+    assert len(algo._select(pool)) == 6
+
+
+def test_phenotype_signature_ignores_unused_parameters(tmp_path):
+    ex = FakeExecutor()
+    ev = Evaluator(ex, sandbox=fake_sandbox)
+    pot = load_all()["pot"]
+    unused = json.loads(json.dumps(pot))
+    unused["body"]["timeout_s"] = 8.03  # pilot g0-9: the fake sandbox never times out
+    assert genotype_hash(pot) != genotype_hash(unused)
+    f1, _ = ev.evaluate(pot, tasks(3))
+    f2, _ = ev.evaluate(unused, tasks(3))
+    f3, _ = ev.evaluate(load_all()["cot"], tasks(3))
+    assert f1.phenotype and f1.phenotype == f2.phenotype != f3.phenotype
+
+
+def test_tracking_subset_and_baselines_on_val(tmp_path):
+    algo = make_algo(tmp_path, classical_only(track_size=3, minibatch_size=3))
+    result = algo.run()
+    recs = read_generations(tmp_path / "generations.jsonl")
+    track = recs[0]["track_tasks"]
+    assert len(track) == 3 and all(r["track_tasks"] == track for r in recs)
+    for r in recs:
+        assert 0.0 <= r["track_best_accuracy"] <= 1.0
+        assert all(p["track_accuracy"] is not None for p in r["population"])
+        assert r["distinct_phenotypes"] >= 1 and "infeasible" in r
+    phases = {json.loads(line)["phase"] for line in (tmp_path / "evaluations.jsonl").read_text().splitlines()}
+    assert {"search", "track", "val", "val_baseline"} <= phases
+    # same tracking subset after a resume (own RNG, not the main stream)
+    assert [t.id for t in make_algo(tmp_path, classical_only(track_size=3)).track_tasks] == track
+    # hand-made baselines on the same val tasks
+    assert [b["name"] for b in result["baselines"]] == list(load_all())
+    assert all(b["val"]["n_tasks"] == 5 for b in result["baselines"])
+    assert result["best_baseline"] in load_all()
+    assert isinstance(result["beats_best_baseline"], bool)
+    assert json.loads((tmp_path / "final.json").read_text())["baselines"] == result["baselines"]
+    assert plot_fitness(tmp_path / "generations.jsonl").exists()
+
+
+def test_no_zero_call_individuals(tmp_path):
+    algo = make_algo(tmp_path, classical_only(generations=4))
+    algo.run()
+    for r in read_generations(tmp_path / "generations.jsonl"):
+        for p in r["population"] + r["offspring"]:
+            assert p["fitness"]["mean_calls"] > 0, p["genotype"]
 
 
 # --- LLM operators via the entry point (mocked Claude) --------------------------------

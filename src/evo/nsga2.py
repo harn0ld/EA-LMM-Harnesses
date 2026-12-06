@@ -16,11 +16,22 @@ elitist selection), adapted to tree genotypes (see `docs/plan.md`):
   switched off for the rest of the run and classical ones are used instead.
 - Fixed minibatch per generation (drawn from the search split). At the start
   of each generation the survivors (elite) are re-evaluated on the new
-  minibatch, so parents and offspring are compared on the same tasks.
+  minibatch, so parents and offspring are compared on the same tasks. Minibatch
+  accuracy is therefore not comparable across generations; with `track_size > 0`
+  every population member is also scored on one fixed tracking subset of the
+  search split (reporting only, never used for selection).
+- Constraint-domination (Deb 2002): a harness with accuracy 0 on the minibatch
+  is infeasible and ranks behind every feasible one, so a cheap useless harness
+  never holds the cost end of the front.
+- Phenotypic duplicates (same final answers and calls on every minibatch task,
+  e.g. genotypes that differ only in an unused parameter) are removed before
+  environmental selection; they only fill slots if too few distinct ones exist.
 - Fitness is cached per (genotype hash, task id): duplicates and
   re-evaluations on overlapping tasks cost nothing.
 - Final selection: the Pareto front (rank 0) of the last population is
   evaluated on the val split; the best val accuracy wins (ties: lower cost).
+  The hand-made seed harnesses are evaluated on the same val tasks and listed
+  next to it (`val_baselines`).
 
 Outputs in `out_dir`:
   generations.jsonl   one record per generation (population genotypes,
@@ -58,7 +69,7 @@ from evo.operators import (
 )
 from harness.client import ModelClient
 from harness.dsl import Genotype, to_yaml, validate, with_defaults
-from harness.interpreter import RunResult, run_harness
+from harness.interpreter import RunResult, answer_key, run_harness
 from harness.sandbox import run_python
 
 OPERATORS = ("classical_mutation", "classical_crossover", "llm_mutation", "llm_crossover")
@@ -73,9 +84,22 @@ def dominates(a: Sequence[float], b: Sequence[float]) -> bool:
     return all(x <= y for x, y in zip(a, b)) and any(x < y for x, y in zip(a, b))
 
 
-def non_dominated_sort(objectives: Sequence[Sequence[float]]) -> list[list[int]]:
-    """Fast non-dominated sort. Returns fronts as lists of indices, best first."""
+def constrained_dominates(a: Sequence[float], b: Sequence[float], va: float = 0.0, vb: float = 0.0) -> bool:
+    """Deb's constraint-domination: a feasible point (violation 0) dominates every
+    infeasible one; of two infeasible points the smaller violation wins; two
+    feasible points compare by `dominates`."""
+    if va > 0 or vb > 0:
+        return va < vb
+    return dominates(a, b)
+
+
+def non_dominated_sort(
+    objectives: Sequence[Sequence[float]], violations: Sequence[float] | None = None
+) -> list[list[int]]:
+    """Fast non-dominated sort (constraint-domination if `violations` is given).
+    Returns fronts as lists of indices, best first."""
     n = len(objectives)
+    v = list(violations) if violations is not None else [0.0] * n
     dominated_by: list[list[int]] = [[] for _ in range(n)]  # S[p]
     count = [0] * n  # n[p]
     fronts: list[list[int]] = [[]]
@@ -83,9 +107,9 @@ def non_dominated_sort(objectives: Sequence[Sequence[float]]) -> list[list[int]]
         for q in range(n):
             if p == q:
                 continue
-            if dominates(objectives[p], objectives[q]):
+            if constrained_dominates(objectives[p], objectives[q], v[p], v[q]):
                 dominated_by[p].append(q)
-            elif dominates(objectives[q], objectives[p]):
+            elif constrained_dominates(objectives[q], objectives[p], v[q], v[p]):
                 count[p] += 1
         if count[p] == 0:
             fronts[0].append(p)
@@ -118,20 +142,24 @@ def crowding_distance(objectives: Sequence[Sequence[float]], front: Sequence[int
     return dist
 
 
-def rank_and_crowding(objectives: Sequence[Sequence[float]]) -> tuple[list[int], list[float]]:
+def rank_and_crowding(
+    objectives: Sequence[Sequence[float]], violations: Sequence[float] | None = None
+) -> tuple[list[int], list[float]]:
     """Front rank and crowding distance for every index."""
     rank = [0] * len(objectives)
     crowd = [0.0] * len(objectives)
-    for r, front in enumerate(non_dominated_sort(objectives)):
+    for r, front in enumerate(non_dominated_sort(objectives, violations)):
         for p, d in crowding_distance(objectives, front).items():
             rank[p], crowd[p] = r, d
     return rank, crowd
 
 
-def select_survivors(objectives: Sequence[Sequence[float]], n: int) -> list[int]:
+def select_survivors(
+    objectives: Sequence[Sequence[float]], n: int, violations: Sequence[float] | None = None
+) -> list[int]:
     """Elitist NSGA-II environmental selection of `n` indices."""
     chosen: list[int] = []
-    for front in non_dominated_sort(objectives):
+    for front in non_dominated_sort(objectives, violations):
         if len(chosen) + len(front) <= n:
             chosen += front
         else:
@@ -190,6 +218,20 @@ class TaskEval:
     tokens: int
     latency_s: float
     run: RunResult | None = None  # kept only for wrong answers (failure traces)
+    answer_key: str = ""  # normalized final answer (phenotype); "" in pre-fix checkpoints
+
+
+def phenotype_signature(task_ids: Sequence[str], evals: Sequence[TaskEval]) -> str:
+    """Behaviour on a task list: normalized final answer, correctness and calls per task.
+
+    Two genotypes with the same signature are indistinguishable to selection
+    (same objectives, same tasks solved, same answers): a phenotypic duplicate,
+    e.g. a mutation of a parameter the harness never uses or of a block that
+    `max_calls` never lets run.
+    """
+    rows = [[t, e.answer_key or (e.run.answer[-200:] if e.run is not None else ""), e.correct, e.calls]
+            for t, e in zip(task_ids, evals)]
+    return hashlib.sha256(json.dumps(rows, default=str).encode("utf-8")).hexdigest()
 
 
 @dataclass
@@ -199,6 +241,7 @@ class Fitness:
     mean_tokens: float
     mean_latency_s: float
     n_tasks: int
+    phenotype: str = ""  # `phenotype_signature` on the evaluated tasks ("" = unknown)
 
     def cost(self, metric: str) -> float:
         return self.mean_calls if metric == "calls" else self.mean_tokens
@@ -253,8 +296,9 @@ class Evaluator:
                 res = run_harness(genotype, task.problem(), self.client, sandbox=self.sandbox,
                                   seed=self.seed, context=ctx)
                 ok = bool(score(task, res.answer))
+                akey = answer_key(res.answer)
                 self.cache[key] = TaskEval(ok, res.calls, res.total_tokens, res.latency_s,
-                                           None if ok else res)
+                                           None if ok else res, "" if akey is None else str(akey))
                 self.runs += 1
                 self._log(ctx, ok, res)
             evals.append(self.cache[key])
@@ -265,6 +309,7 @@ class Evaluator:
             mean_tokens=sum(e.tokens for e in evals) / n if n else 0.0,
             mean_latency_s=sum(e.latency_s for e in evals) / n if n else 0.0,
             n_tasks=n,
+            phenotype=phenotype_signature([t.id for t in tasks], evals) if n else "",
         )
         return fit, [e.run for e in evals if e.run is not None]
 
@@ -300,6 +345,11 @@ class NSGA2Config:
     novelty_attempts: int = 5  # tries to get an offspring not already in P or Q
     val_size: int | None = None  # first n val tasks for final selection (None = all)
     val_max_candidates: int | None = None  # front members evaluated on val (None = all)
+    val_baselines: bool = True  # also evaluate the seed (hand-made) harnesses on val, for comparison
+    # Fixed tracking subset of the search split, drawn once per seed. Every population
+    # member is also scored on it (cached; not used for selection) so the fitness curve
+    # is comparable across generations. 0 = off.
+    track_size: int = 0
 
     def __post_init__(self) -> None:
         if self.cost_metric not in COST_METRICS:
@@ -311,6 +361,8 @@ class NSGA2Config:
             raise ValueError(f"unknown operators {sorted(unknown)}; known: {OPERATORS}")
         if any(p < 0 for p in self.operator_probs.values()) or sum(self.operator_probs.values()) <= 0:
             raise ValueError("operator_probs must be non-negative with a positive sum")
+        if self.track_size < 0:
+            raise ValueError("track_size must be >= 0")
         if self.pop_size < 2 or self.generations < 0 or self.minibatch_size < 1:
             raise ValueError("need pop_size >= 2, generations >= 0, minibatch_size >= 1")
 
@@ -327,10 +379,19 @@ class Individual:
     failures: list[RunResult] = field(default_factory=list)
     rank: int = 0
     crowding: float = 0.0
+    track: Fitness | None = None  # on the fixed tracking subset (reporting only)
 
     def objectives(self, metric: str) -> tuple[float, float]:
         assert self.fitness is not None
         return (-self.fitness.accuracy, self.fitness.cost(metric))
+
+    def violation(self) -> float:
+        """Constraint violation: a harness that solves no minibatch task is infeasible.
+
+        Otherwise a cheap useless harness (e.g. one that gives up at once) would sit
+        on the cost end of the Pareto front forever."""
+        assert self.fitness is not None
+        return 1.0 if self.fitness.accuracy <= 0.0 else 0.0
 
     def to_log(self, metric: str) -> dict[str, Any]:
         fit = self.fitness
@@ -345,6 +406,9 @@ class Individual:
             "fitness": fit.to_dict() if fit else None,
             "rank": self.rank,
             "crowding": None if math.isinf(self.crowding) else self.crowding,
+            "feasible": fit.accuracy > 0.0 if fit else None,
+            "phenotype": fit.phenotype[:12] if fit and fit.phenotype else None,
+            "track_accuracy": self.track.accuracy if self.track else None,
             "genotype": self.genotype,
         }
 
@@ -386,6 +450,14 @@ class NSGA2:
         self.gen = -1  # last finished generation
         self.next_id = 0
         self.t0 = time.monotonic()
+        # Own RNG: the tracking subset does not shift the main random stream and is
+        # recomputed identically on resume.
+        k = config.track_size
+        track_rng = random.Random(f"track-{config.seed}")
+        self.track_tasks: list[Task] = (
+            [] if k <= 0 else list(self.search_tasks) if k >= len(self.search_tasks)
+            else track_rng.sample(self.search_tasks, k)
+        )
 
     # -- paths
     @property
@@ -421,9 +493,46 @@ class NSGA2:
 
     def _rank(self, inds: Sequence[Individual]) -> None:
         objs = [i.objectives(self.cfg.cost_metric) for i in inds]
-        rank, crowd = rank_and_crowding(objs)
+        rank, crowd = rank_and_crowding(objs, [i.violation() for i in inds])
         for ind, r, c in zip(inds, rank, crowd):
             ind.rank, ind.crowding = r, c
+
+    def _select(self, pool: Sequence[Individual]) -> list[Individual]:
+        """Environmental selection with phenotypic-duplicate removal.
+
+        Hash dedup misses genotypes that differ only in parts that never matter
+        (an unused parameter, a block `max_calls` never reaches). Such duplicates
+        share objectives, so they all sit on one front and take population slots.
+        The first individual of each phenotype (parents come first in `pool`)
+        competes normally; the others only fill slots if too few distinct ones exist.
+        """
+        metric = self.cfg.cost_metric
+        unique: list[Individual] = []
+        dups: list[Individual] = []
+        seen: set[str] = set()
+        for ind in pool:
+            ph = ind.fitness.phenotype if ind.fitness else ""
+            if ph and ph in seen:
+                dups.append(ind)
+            else:
+                seen.add(ph)
+                unique.append(ind)
+        chosen: list[Individual] = []
+        for group in (unique, dups):
+            need = self.cfg.pop_size - len(chosen)
+            if need <= 0 or not group:
+                continue
+            objs = [i.objectives(metric) for i in group]
+            chosen += [group[k] for k in select_survivors(objs, need, [i.violation() for i in group])]
+        return chosen
+
+    def _track(self, inds: Sequence[Individual], gen: int) -> None:
+        if not self.track_tasks:
+            return
+        for ind in inds:
+            ind.track, _ = self.evaluator.evaluate(
+                ind.genotype, self.track_tasks, context={"gen": gen, "ind": ind.id, "phase": "track"}
+            )
 
     def _tournament(self, pop: Sequence[Individual]) -> Individual:
         a, b = self.rng.sample(list(pop), 2) if len(pop) > 1 else (pop[0], pop[0])
@@ -526,19 +635,31 @@ class NSGA2:
             "mean_cost": sum(costs) / len(costs),
             "min_cost": min(costs),
             "front_size": sum(1 for i in self.population if i.rank == 0),
+            "infeasible": sum(1 for i in self.population if i.violation() > 0),
+            "distinct_phenotypes": len({i.fitness.phenotype for i in self.population}),
             "claude_spend_usd": self.spend(),
             "llm_enabled": self.llm_enabled,
             "harness_runs": self.evaluator.runs,
+            "track_tasks": [t.id for t in self.track_tasks],
+            **self._track_summary(),
             "population": [i.to_log(metric) for i in self.population],
             "offspring": [i.to_log(metric) for i in offspring],
         }
         with self.gen_log.open("a", encoding="utf-8") as f:
             f.write(json.dumps(rec, ensure_ascii=False, default=str) + "\n")
+        track = (f", track best {rec['track_best_accuracy']:.3f} mean {rec['track_mean_accuracy']:.3f}"
+                 if self.track_tasks else "")
         self.say(
-            f"[nsga2] gen {gen}: best acc {rec['best_accuracy']:.3f}, mean acc {rec['mean_accuracy']:.3f}, "
+            f"[nsga2] gen {gen}: best acc {rec['best_accuracy']:.3f}, mean acc {rec['mean_accuracy']:.3f}{track}, "
             f"mean {metric} {rec['mean_cost']:.2f}, front {rec['front_size']}, "
             f"claude ${rec['claude_spend_usd']:.4f}, {rec['elapsed_s']:.0f}s"
         )
+
+    def _track_summary(self) -> dict[str, Any]:
+        accs = [i.track.accuracy for i in self.population if i.track is not None]
+        if not accs:
+            return {}
+        return {"track_best_accuracy": max(accs), "track_mean_accuracy": sum(accs) / len(accs)}
 
     def _checkpoint(self) -> None:
         state = {
@@ -593,10 +714,9 @@ class NSGA2:
                 if ind.hash not in seen:
                     seen.add(ind.hash)
                     pool.append(ind)
-            objs = [i.objectives(self.cfg.cost_metric) for i in pool]
-            keep = select_survivors(objs, self.cfg.pop_size)
-            self.population = [pool[k] for k in keep]
+            self.population = self._select(pool)
             self._rank(self.population)
+        self._track(self.population, gen)
         self.gen = gen
         self._log_generation(gen, minibatch, offspring)
         self._checkpoint()
@@ -627,6 +747,14 @@ class NSGA2:
         key = (lambda r: (-r["val"].accuracy, r["val"].cost(metric))) if val else (
             lambda r: (-r["ind"].fitness.accuracy, r["ind"].fitness.cost(metric)))
         best = min(rows, key=key)
+        baselines = []
+        if val and self.cfg.val_baselines:
+            for name, g in self.seeds.items():
+                bfit, _ = self.evaluator.evaluate(g, val, context={"gen": self.gen, "ind": f"seed:{name}",
+                                                                   "phase": "val_baseline"})
+                baselines.append({"name": name, "hash": genotype_hash(g), "val": bfit.to_dict()})
+        best_base = max(baselines, key=lambda b: (b["val"]["accuracy"], -b["val"][f"mean_{metric}"]),
+                        default=None)
         result = {
             "run_id": self.run_id,
             "generations": self.gen,
@@ -638,6 +766,11 @@ class NSGA2:
             "front": [
                 {**r["ind"].to_log(metric), "val": r["val"].to_dict() if r["val"] else None} for r in rows
             ],
+            # Hand-made harnesses on the same val tasks: did evolution beat them?
+            "baselines": baselines,
+            "best_baseline": best_base["name"] if best_base else None,
+            "beats_best_baseline": (best["val"].accuracy > best_base["val"]["accuracy"])
+            if best_base and best["val"] else None,
         }
         (self.out_dir / "final.json").write_text(json.dumps(result, indent=1, ensure_ascii=False) + "\n",
                                                  encoding="utf-8")
@@ -647,6 +780,9 @@ class NSGA2:
             f"[nsga2] selected {best['ind'].id} ({best['ind'].operator})"
             + (f": val acc {v.accuracy:.3f}, mean {metric} {v.cost(metric):.2f}" if v else "")
         )
+        for b in baselines:
+            self.say(f"[nsga2] baseline {b['name']}: val acc {b['val']['accuracy']:.3f}, "
+                     f"mean {metric} {b['val'][f'mean_{metric}']:.2f}")
         return result
 
 
@@ -656,7 +792,12 @@ def read_generations(path: str | Path) -> list[dict[str, Any]]:
 
 
 def plot_fitness(log_path: str | Path, out_path: str | Path | None = None) -> Path:
-    """Fitness curve from `generations.jsonl`: mean and best accuracy, mean and min cost."""
+    """Fitness curve from `generations.jsonl`: mean and best accuracy, mean and min cost.
+
+    The minibatch is resampled every generation, so minibatch accuracy is not
+    comparable across generations (a 15-task minibatch has a standard error of
+    about 0.13). Runs with `track_size > 0` also plot accuracy on the fixed
+    tracking subset, which is comparable; older logs get only the caveat."""
     import matplotlib
 
     matplotlib.use("Agg")
@@ -669,11 +810,22 @@ def plot_fitness(log_path: str | Path, out_path: str | Path | None = None) -> Pa
     gens = [r["gen"] for r in recs]
     metric = recs[0].get("cost_metric", "calls")
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10, 4))
-    ax1.plot(gens, [r["best_accuracy"] for r in recs], marker="o", label="best")
-    ax1.plot(gens, [r["mean_accuracy"] for r in recs], marker="o", label="mean")
-    ax1.set(xlabel="generation", ylabel="accuracy (search minibatch)", ylim=(0, 1),
-            title="Accuracy")
-    ax1.legend()
+    tracked = all("track_best_accuracy" in r for r in recs)
+    if tracked:
+        n_track = len(recs[0].get("track_tasks") or [])
+        ax1.plot(gens, [r["track_best_accuracy"] for r in recs], marker="o", color="C0",
+                 label=f"best (fixed {n_track} tasks)")
+        ax1.plot(gens, [r["track_mean_accuracy"] for r in recs], marker="o", color="C1",
+                 label=f"mean (fixed {n_track} tasks)")
+        mb_style = dict(marker=".", linestyle=":", alpha=0.5)
+    else:
+        mb_style = dict(marker="o")
+    ax1.plot(gens, [r["best_accuracy"] for r in recs], color="C0", label="best (minibatch)", **mb_style)
+    ax1.plot(gens, [r["mean_accuracy"] for r in recs], color="C1", label="mean (minibatch)", **mb_style)
+    ax1.set(xlabel="generation", ylabel="accuracy", ylim=(0, 1), title="Accuracy")
+    ax1.legend(fontsize=8)
+    ax1.text(0.01, 0.01, "minibatch resampled every generation:\nminibatch values not comparable across generations",
+             transform=ax1.transAxes, fontsize=7, va="bottom", alpha=0.8)
     ax2.plot(gens, [r["min_cost"] for r in recs], marker="o", label="min")
     ax2.plot(gens, [r["mean_cost"] for r in recs], marker="o", label="mean")
     ax2.set(xlabel="generation", ylabel=f"mean {metric} per task", title="Cost")

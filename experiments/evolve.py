@@ -154,6 +154,11 @@ def main(argv: list[str] | None = None) -> int:
     print(f"run: {out}")
     print(f"best: {best['id']} ({best['operator']}) search acc {best['accuracy']:.3f}"
           + (f", val acc {best['val']['accuracy']:.3f}" if best.get("val") else ""))
+    for b in result.get("baselines", []):
+        print(f"baseline {b['name']}: val acc {b['val']['accuracy']:.3f}")
+    if result.get("best_baseline"):
+        verdict = "beats" if result["beats_best_baseline"] else "does not beat"
+        print(f"selected harness {verdict} the best hand-made baseline ({result['best_baseline']}) on val")
     print(f"claude spend: ${result['claude_spend_usd']:.4f}")
     return 0
 

@@ -5,8 +5,9 @@
 # Sizing is a conservative guess (throughput is still being measured in #7; adjust once known).
 # Rough budget, assuming ~2 s per executor call and ~3 calls per task:
 #   harness runs ~= pop_size * minibatch_size * (1 + 2 * generations) (cache hits not counted)
-#                  + val_max_candidates * val_size
-#                ~= 8 * 15 * 11 + 4 * 50 = 1520 runs  -> about 2.5 h.
+#                  + val_max_candidates * val_size + n_seeds * val_size   (val_baselines)
+#                  + new survivors * track_size                               (track_size)
+#                ~= 8 * 15 * 11 + 4 * 50 + 6 * 50 + ~25 * 15 ~= 2200 runs  -> about 3.5 h.
 # If a run turns out too slow, reduce `generations` first (docs/plan.md), then `minibatch_size`.
 name: pilot_1.7b
 model: qwen3:1.7b
@@ -17,6 +18,8 @@ pop_size: 8
 generations: 5
 minibatch_size: 15        # drawn from the 50 search tasks, fixed within a generation
 cost_metric: calls        # calls | tokens (mean per task)
+track_size: 15            # fixed tracking subset (search split) scored for every survivor, so the
+                          # fitness curve is comparable across generations; ~+300 runs; 0 = off
 init: baselines           # baselines | random
 
 operator_probs:           # one operator per offspring, normalized
@@ -28,6 +31,7 @@ operator_probs:           # one operator per offspring, normalized
 # Final selection: Pareto front of the last population, best on val.
 val_size: 50              # first 50 of the 100 val tasks (null = all)
 val_max_candidates: 4     # front members evaluated on val, by search accuracy (null = all)
+val_baselines: true       # also score the 6 hand-made seeds on the same val tasks (+300 runs)
 
 claude:
   model: claude-haiku-5-5

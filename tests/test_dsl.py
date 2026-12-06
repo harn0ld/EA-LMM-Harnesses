@@ -50,6 +50,8 @@ def test_every_block_type_with_defaults_is_valid():
                 block[key] = child
             elif spec.kind == "blocks":
                 block[key] = [child]
+        if btype not in ("cot", "run_python", "reflect"):  # needs an answer block somewhere
+            block = {"type": "seq", "steps": [{"type": "cot"}, block]}
         assert validate({"body": block}) == [], btype
         full = with_defaults({"body": block})
         assert validate(full) == [], btype
@@ -104,7 +106,7 @@ def test_depth_and_size_limits():
 
 def test_optional_params_accept_null():
     assert validate({"body": {"type": "cot", "temperature": None}}) == []
-    assert validate({"body": {"type": "verify", "prompt": None}}) == []
+    assert validate({"body": {"type": "seq", "steps": [{"type": "cot"}, {"type": "verify", "prompt": None}]}}) == []
 
 
 def test_templates():
@@ -152,3 +154,23 @@ def test_schema_is_complete_for_mutation():
                 assert spec.low is not None and spec.high is not None, name
             if spec.kind == "choice":
                 assert spec.default in spec.choices, name
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"type": "verify", "method": "format"},  # g4-37 of the pilot: no call, no answer
+        {"type": "verify", "method": "model"},  # no draft -> verify makes no call
+        {"type": "seq", "steps": [{"type": "vote"}]},  # g5-48 of the pilot
+        {"type": "sample_n", "body": {"type": "verify", "method": "code"}},
+        {"type": "retry", "body": {"type": "seq", "steps": [{"type": "verify"}, {"type": "vote"}]}},
+    ],
+)
+def test_genotype_without_answer_block_is_invalid(body):
+    errors = validate({"body": body})
+    assert any("needs at least one answer block" in e for e in errors), errors
+
+
+@pytest.mark.parametrize("leaf", ["cot", "run_python", "reflect"])
+def test_any_answer_block_is_enough(leaf):
+    assert validate({"body": {"type": "seq", "steps": [{"type": "vote"}, {"type": leaf}]}}) == []

@@ -26,6 +26,12 @@ are validation errors.
 
 The schema is declarative (`ParamSpec`) so operators can mutate parameters
 within their range and `validate` can reject invalid offspring.
+
+A valid genotype must contain at least one answer block (`ANSWER_BLOCKS`:
+cot, run_python or reflect). Without one the harness never calls the model
+and never produces an answer (e.g. a lone `verify: format` or `seq: [vote]`):
+zero cost and zero accuracy, a degenerate point that NSGA-II would keep on
+the cost end of the front.
 """
 
 from __future__ import annotations
@@ -224,6 +230,9 @@ BLOCK_SCHEMAS: dict[str, dict[str, ParamSpec]] = {
 
 BLOCK_TYPES = tuple(BLOCK_SCHEMAS)
 MODEL_BLOCKS = ("cot", "run_python", "verify", "reflect")
+# Blocks that always call the model when reached and write the draft. verify
+# makes no call without a draft, and vote / seq / retry / sample_n never call it.
+ANSWER_BLOCKS = ("cot", "run_python", "reflect")
 MAX_DEPTH = 8
 MAX_BLOCKS = 40
 
@@ -266,9 +275,15 @@ def validate(genotype: Any) -> list[str]:
         errors.append("body: missing (the root block)")
     else:
         counter = [0]
-        errors += _check_block("body", genotype["body"], 1, counter)
+        body_errors = _check_block("body", genotype["body"], 1, counter)
+        errors += body_errors
         if counter[0] > MAX_BLOCKS:
             errors.append(f"body: too many blocks ({counter[0]} > {MAX_BLOCKS})")
+        if not body_errors and not any(b["type"] in ANSWER_BLOCKS for _, b in iter_blocks(genotype)):
+            errors.append(
+                f"body: needs at least one answer block ({', '.join(ANSWER_BLOCKS)}); "
+                "without one the harness makes no model call and gives no answer"
+            )
     return errors
 
 

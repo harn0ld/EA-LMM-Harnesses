@@ -93,6 +93,21 @@ harnesses = load_all()          # {name: genotype}, validated
 with `qwen3:1.7b` and logs to `results/sanity/<timestamp>/` (`calls.jsonl`,
 `runs.jsonl`).
 
+## RQ1: baselines x models on test (`experiments/rq1.py`, `src/eval/metrics.py`)
+
+The six baselines x `qwen3:0.6b`, `qwen3:1.7b`, `qwen3:4b-instruct-2507-q4_K_M`
+on the 200 GSM-Hard test tasks, n = 4 samples per task at T = 0.7 (one seed per
+sample), giving pass@1 and pass@4 (unbiased estimator) with 95% bootstrap CIs over
+tasks. About 26 h; models run one after another and the run is resumable.
+
+```bash
+uv run python experiments/rq1.py experiments/rq1.yaml              # run / resume
+uv run python experiments/rq1.py experiments/rq1.yaml --analyze    # summary.csv/.md, acc_vs_cost.png
+uv run python experiments/rq1.py --fake --limit 2 --out /tmp/rq1-smoke   # offline smoke
+```
+
+Logs go to `results/rq1/` (`runs.jsonl`, `calls.jsonl`, `models.jsonl`).
+
 ## NSGA-II evolution (`src/evo/nsga2.py`, `experiments/evolve.py`)
 
 Objectives: accuracy on the search minibatch (max) and cost per task (min;
@@ -123,7 +138,7 @@ Requires [uv](https://docs.astral.sh/uv/) and [Ollama](https://ollama.com/).
 uv sync                      # create .venv and install deps (incl. dev)
 ollama pull qwen3:0.6b
 ollama pull qwen3:1.7b
-ollama pull qwen3:4b
+ollama pull qwen3:4b-instruct-2507-q4_K_M   # not qwen3:4b: that tag is thinking-only
 uv run pytest
 ```
 

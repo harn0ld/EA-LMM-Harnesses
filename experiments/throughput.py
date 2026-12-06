@@ -37,7 +37,9 @@ from harness.calllog import CallLogger
 from harness.client import OllamaClient
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_MODELS = ("qwen3:0.6b", "qwen3:1.7b", "qwen3:4b", "qwen3:8b")
+# 4B: the instruct-2507 build. The plain `qwen3:4b` tag is Qwen3-4B-Thinking-2507 (thinking-only,
+# ignores think=False); see experiments/budget_m2.md, section 1.
+DEFAULT_MODELS = ("qwen3:0.6b", "qwen3:1.7b", "qwen3:4b-instruct-2507-q4_K_M", "qwen3:8b")
 NS = 1e9
 
 

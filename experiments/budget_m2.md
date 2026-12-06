@@ -38,6 +38,12 @@ Before RQ1 (#8), replace the 4B tag with a non-thinking build (for example
 `qwen3:4b-instruct-2507-q4_K_M`, or the original hybrid 4B if it is still published),
 check with `ollama show` that it is not thinking-only, pin it by digest, and re-run
 `experiments/throughput.py --models <tag> --budget-s 540`.
+
+**Update (#8):** the 4B model for RQ1 and M2 is `qwen3:4b-instruct-2507-q4_K_M`.
+It is now the default in `experiments/throughput.py` and the 4B entry in
+`experiments/rq1.yaml`; the README pulls it instead of `qwen3:4b`. The `qwen3:4b`
+rows in this file (and in `results/throughput/m1/`) are still from the thinking build
+until 4B is re-measured.
 The 4B token **rates** above are still valid (they do not depend on what the model
 writes). Below, the 4B **per-task** figures are estimates: the mean token profile of
 1.7B and 8B, timed at the measured 4B rates. The same formula

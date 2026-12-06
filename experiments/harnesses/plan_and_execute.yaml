@@ -1,0 +1,23 @@
+# Plan-and-execute (Plan-and-Solve, Wang et al. 2023; planner/executor agents):
+# one call writes a short plan without solving, a second call in the same
+# conversation carries it out.
+name: plan_and_execute
+params:
+  temperature: 0.0
+  max_tokens: 1024
+  max_calls: 2
+body:
+  type: seq
+  steps:
+    - type: cot
+      max_tokens: 256
+      prompt: |-
+        Problem: {question}
+
+        Do not solve the problem yet. Write a short numbered plan (at most 5 steps)
+        of what to compute to solve it.
+    - type: cot
+      prompt: |-
+        Now carry out the plan step by step and compute every number.
+
+        {answer_format}

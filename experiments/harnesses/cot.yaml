@@ -1,0 +1,14 @@
+# Chain-of-thought (Wei et al. 2022; zero-shot "think step by step", Kojima et al. 2022).
+name: cot
+params:
+  temperature: 0.0
+  max_tokens: 1024
+  max_calls: 1
+body:
+  type: cot
+  prompt: |-
+    Solve the following problem. Think step by step.
+
+    Problem: {question}
+
+    {answer_format}

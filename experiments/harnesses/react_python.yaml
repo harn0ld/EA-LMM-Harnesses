@@ -1,0 +1,25 @@
+# ReAct with a Python tool (Yao et al. 2023): Thought -> Action (code) ->
+# Observation (sandbox output), repeated until the model gives the answer.
+# If the turn budget ends on code, the last printed line is used as the answer.
+name: react_python
+params:
+  temperature: 0.0
+  max_tokens: 768
+  max_calls: 5
+body:
+  type: run_python
+  max_turns: 5
+  final_from_stdout: true
+  prompt: |-
+    Solve the problem step by step. Use Python for the calculations.
+    In each reply write 'Thought:' with a short sentence, then EITHER:
+    - one ```python block that prints the result with print(), then stop and wait for its output; OR
+    - the line 'Final answer: <answer>' (no code), once you know the answer.
+
+    Problem: {question}
+  observation: |-
+    Observation:
+    {result}
+
+    If there is no output, you forgot print(). If the output answers the problem, reply with
+    'Final answer: <answer>' and no code. Otherwise write 'Thought:' and a new ```python block.

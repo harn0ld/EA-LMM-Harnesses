@@ -44,6 +44,38 @@ ok = score(task, harness_output_text)      # -> bool
   Fallbacks and tolerances are documented in `eval/scoring.py`. Game of 24
   answers are checked with an AST verifier, never with `eval()`.
 
+## Harness DSL (`src/harness/dsl.py`, `src/harness/interpreter.py`)
+
+A genotype is a JSON/YAML dict: `name`, global `params` (temperature,
+max_tokens, answer_format, system, max_calls) and a `body` block tree. Block
+types: `seq`, `cot`, `run_python`, `retry`, `verify`, `reflect`,
+`sample_n`, `vote`. Each type's parameters (kind, default, range or choices)
+are declared in `BLOCK_SCHEMAS`; `validate(g)` returns a list of errors with
+paths such as `body.steps[0].max_turns: 12 out of range [1, 8]`.
+
+```yaml
+name: reflexion
+params: {temperature: 0.0, max_calls: 12}
+body:
+  type: retry
+  max_retries: 2
+  body:
+    type: seq
+    steps:
+      - {type: run_python, max_turns: 3}
+      - {type: verify, method: model}
+```
+
+```python
+from harness import run_harness, load_genotype
+result = run_harness(load_genotype("g.yaml"), task.problem(), client)
+result.answer, result.calls, result.total_tokens, result.sandbox_runs, result.trace
+```
+
+Prompt templates use `{question}`, `{answer_format}`, `{draft}`,
+`{feedback}`, `{result}`; `{{`/`}}` are literal braces. Block semantics are
+documented at the top of `interpreter.py`.
+
 ## Setup
 
 Requires [uv](https://docs.astral.sh/uv/) and [Ollama](https://ollama.com/).

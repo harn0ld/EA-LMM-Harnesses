@@ -22,3 +22,6 @@ __pycache__/
 # Large experiment logs (plots and small summaries stay tracked)
 results/**/*.jsonl
 
+
+# Downloaded datasets (splits in data/splits/ stay tracked)
+data/raw/

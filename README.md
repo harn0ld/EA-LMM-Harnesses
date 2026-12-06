@@ -76,6 +76,23 @@ Prompt templates use `{question}`, `{answer_format}`, `{draft}`,
 `{feedback}`, `{result}`; `{{`/`}}` are literal braces. Block semantics are
 documented at the top of `interpreter.py`.
 
+## Baseline harnesses (`experiments/harnesses/`)
+
+Six hand-made genotypes: `zero_shot`, `cot`, `pot` (one program, last printed
+line is the answer), `react_python` (Thought / code / Observation loop, up to
+5 calls), `reflexion` (CoT, self-evaluation that also writes a reflection, up
+to 2 retries with the reflection as memory) and `plan_and_execute` (plan call,
+then an execute call in the same conversation).
+
+```python
+from harness.baselines import load_all, load
+harnesses = load_all()          # {name: genotype}, validated
+```
+
+`uv run python experiments/sanity.py` runs them on 5 GSM-Hard search tasks
+with `qwen3:1.7b` and logs to `results/sanity/<timestamp>/` (`calls.jsonl`,
+`runs.jsonl`).
+
 ## Setup
 
 Requires [uv](https://docs.astral.sh/uv/) and [Ollama](https://ollama.com/).

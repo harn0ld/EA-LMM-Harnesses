@@ -1,0 +1,12 @@
+# Claude / agent files
+.claude/
+CLAUDE.md
+CLAUDE.local.md
+AGENTS.md
+docs/
+.mcp.json
+
+# Secrets
+.env
+.env.*
+

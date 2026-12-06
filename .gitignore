@@ -9,4 +9,16 @@ docs/
 # Secrets
 .env
 .env.*
+*.key
+*_api_key*
+secrets.*
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Large experiment logs (plots and small summaries stay tracked)
+results/**/*.jsonl
 

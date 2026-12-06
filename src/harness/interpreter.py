@@ -90,6 +90,8 @@ class RunResult:
             kind = ev["event"]
             if kind == "model_call":
                 lines.append(f"[{ev['path']}] PROMPT:\n{ev['prompt']}\n[{ev['path']}] RESPONSE:\n{ev['response']}")
+                if ev.get("error"):
+                    lines.append(f"[{ev['path']}] MODEL ERROR (empty response): {ev['error']}")
             elif kind == "sandbox":
                 lines.append(f"[{ev['path']}] CODE RESULT (ok={ev['ok']}):\n{ev['result']}")
             else:
@@ -216,18 +218,20 @@ class _Run:
         r.calls += 1
         r.prompt_tokens += res.prompt_tokens
         r.completion_tokens += res.completion_tokens
-        r.trace.append(
-            {
-                "event": "model_call",
-                "path": path,
-                "block": block["type"],
-                "prompt": messages[-1]["content"],
-                "response": res.text,
-                "prompt_tokens": res.prompt_tokens,
-                "completion_tokens": res.completion_tokens,
-                "temperature": temperature,
-            }
-        )
+        entry = {
+            "event": "model_call",
+            "path": path,
+            "block": block["type"],
+            "prompt": messages[-1]["content"],
+            "response": res.text,
+            "prompt_tokens": res.prompt_tokens,
+            "completion_tokens": res.completion_tokens,
+            "temperature": temperature,
+        }
+        error = getattr(res, "error", None)
+        if error is not None:  # the client gave up; the empty reply is a failed attempt
+            entry["error"] = error
+        r.trace.append(entry)
         return res.text
 
     def run_code(self, path: str, code: str, timeout_s: float, memory_mb: int) -> SandboxResult:

@@ -339,3 +339,27 @@ def test_failure_traces_reach_llm_mutation(tmp_path):
     prompts = [c["messages"][0]["content"] for c in backend.calls]
     # zero-shot / cot parents fail every task (answer 1), so their traces are sent
     assert any("failed trace 1" in p and "FINAL ANSWER TEXT" in p for p in prompts)
+
+
+def test_evaluator_survives_ollama_errors(tmp_path):
+    """Persistent Ollama 500s become wrong answers; the evaluation does not crash."""
+    from harness.client import OllamaClient
+
+    class Always500:
+        def __init__(self):
+            self.calls = 0
+
+        def chat(self, **kwargs):
+            self.calls += 1
+            err = Exception("token repeat limit reached")
+            err.status_code = 500
+            raise err
+
+    backend = Always500()
+    client = OllamaClient("fake", backend=backend, sleep=lambda s: None)
+    ev = Evaluator(client, sandbox=fake_sandbox, log_path=tmp_path / "e.jsonl")
+    for g in load_all().values():
+        fit, failures = ev.evaluate(g, tasks(2))
+        assert fit.accuracy == 0.0 and fit.mean_calls >= 1 and fit.mean_tokens == 0
+        assert len(failures) == 2 and "MODEL ERROR" in failures[0].failure_trace()
+    assert backend.calls == 3 * sum(r["calls"] for r in map(json.loads, (tmp_path / "e.jsonl").read_text().splitlines()))

@@ -52,7 +52,7 @@ class TimingBackend:
         t0 = time.perf_counter()
         try:
             resp = self.inner.chat(**kwargs)
-        except Exception as e:  # e.g. Ollama 500 "token repeat limit reached"
+        except Exception as e:  # e.g. Ollama 500 "token repeat limit reached"; OllamaClient retries
             self.records.append({"prompt_tokens": 0, "gen_tokens": 0, "prompt_s": 0.0, "gen_s": 0.0,
                                  "load_s": 0.0, "total_s": time.perf_counter() - t0,
                                  "error": str(e)[:200]})
@@ -111,14 +111,13 @@ def measure(model: str, tasks, budget_s: float, out: Path, runs_f) -> dict[str, 
             break
         for name, g in genotypes.items():
             i0, t0 = len(backend.records), time.perf_counter()
-            error = None
-            try:
-                res = run_harness(g, task.problem(), client, seed=0,
-                                  context={"run": "throughput", "model": model, "harness": name,
-                                           "task_id": task.id})
-                ok, sandbox_runs = score(task, res.answer), res.sandbox_runs
-            except Exception as e:  # a failed model call ends this run; it counts as wrong
-                ok, sandbox_runs, error = False, 0, f"{type(e).__name__}: {str(e)[:200]}"
+            # OllamaClient retries transient errors and, if they persist, returns an
+            # empty reply with `error` set; the harness treats it as a failed attempt.
+            res = run_harness(g, task.problem(), client, seed=0,
+                              context={"run": "throughput", "model": model, "harness": name,
+                                       "task_id": task.id})
+            ok, sandbox_runs = score(task, res.answer), res.sandbox_runs
+            error = next((e["error"] for e in res.trace if e.get("error")), None)
             dt = time.perf_counter() - t0
             rs = backend.records[i0:]
             s = per[name]

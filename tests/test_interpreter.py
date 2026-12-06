@@ -384,3 +384,32 @@ def test_pot_with_real_sandbox():
     client = ScriptedClient([code("print(6 * 7)")])
     res = run_harness(POT, PROBLEM, client)
     assert res.sandbox_runs == 1 and score(TASK, res.answer)
+
+
+# --- failed model calls (OllamaClient gave up: empty text + error) -----------------
+
+
+class FailingClient:
+    """Every call fails the way `OllamaClient` reports a persistent transient error."""
+
+    model = "fake"
+
+    def __init__(self):
+        self.calls = 0
+
+    def chat(self, messages, *, temperature, max_tokens, seed=None, context=None):
+        self.calls += 1
+        return ChatResult(text="", prompt_tokens=0, completion_tokens=0, latency_s=0.0, model="fake",
+                          error="ResponseError: token repeat limit reached (status code: 500)")
+
+
+@pytest.mark.parametrize("genotype", [ZERO_SHOT, COT, POT, REACT, REFLEXION, PLAN_EXECUTE,
+                                      SELF_CONSISTENCY], ids=lambda g: g["name"])
+def test_empty_failed_responses_are_a_wrong_answer_not_a_crash(genotype):
+    client = FailingClient()
+    res = run_harness(genotype, PROBLEM, client, sandbox=FakeSandbox([]), seed=0)
+    assert not score(TASK, res.answer)
+    assert res.calls == client.calls >= 1 and res.sandbox_runs == 0
+    calls = [e for e in res.trace if e["event"] == "model_call"]
+    assert calls and all("token repeat limit" in e["error"] for e in calls)
+    assert "MODEL ERROR" in res.failure_trace()

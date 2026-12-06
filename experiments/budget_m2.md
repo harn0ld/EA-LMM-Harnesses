@@ -47,8 +47,9 @@ pairs (8B react_python: 1.0 s off; 8B zero_shot: off by one failed call).
 
 Ollama occasionally returns HTTP 500 "token repeat limit reached" (3 of 428 calls:
 two on 0.6B react_python, one on 8B zero_shot). The harness run then fails. The
-throughput script counts such a run as wrong; the `OllamaClient` should handle this
-error itself (follow-up).
+throughput script counted such a run as wrong. `OllamaClient` now handles this
+itself: it retries with a different seed and, if the error persists, returns an empty
+reply marked with the error, so the harness sees a failed attempt instead of a crash.
 
 ## 2. Cost per task, per harness
 

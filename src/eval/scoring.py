@@ -41,9 +41,13 @@ output more carefully. Rules, in order:
 
 A span that is an unevaluated expression (`6314246 + 4 * 6314246`) is not
 evaluated: its first number is taken, which is almost always wrong. That is on
-purpose: the model did not state a final value. Correct if
-`math.isclose(pred, gold, rel_tol=1e-8, abs_tol=1e-2)`, so `14053029.67`
-matches `14053029.666...` and rounding to cents is fine.
+purpose: the model did not state a final value.
+
+Match (`numbers_match`): equal up to rel 1e-8, or `|pred - gold| <= 0.01`
+(rounding to cents: `14053029.67` matches `14053029.666...`) *and* within half
+a unit of the second significant digit of `pred`. The second condition only
+binds for |pred| < 1: GSM-Hard has tiny golds (e.g. 1.44e-4 days) that a
+bare 0.01 tolerance would let `0` or any small wrong number match.
 
 Game of 24 is checked by a safe AST verifier (no `eval`) on the
 `extract_final_answer` span (fallbacks: last `\\boxed{}`, else the last
@@ -205,9 +209,18 @@ def parse_number(text: str) -> float | None:
 
 
 def numbers_match(pred: float, gold: float) -> bool:
+    """Equal up to rel 1e-8, or within ABS_TOL (cents) *and* within half a unit
+    of the second significant digit of `pred` (so tiny golds need 2 significant
+    digits: 0 or 1.7e-5 do not match 1.44e-4; 0.00014 does)."""
     if not (math.isfinite(pred) and math.isfinite(gold)):
         return False
-    return math.isclose(pred, gold, rel_tol=REL_TOL, abs_tol=ABS_TOL)
+    if math.isclose(pred, gold, rel_tol=REL_TOL, abs_tol=0.0):
+        return True
+    diff = abs(pred - gold)
+    if diff > ABS_TOL or pred == 0:
+        return False
+    half_unit = 0.5 * 10 ** (math.floor(math.log10(abs(pred))) - 1)
+    return diff <= half_unit * (1 + 1e-9)
 
 
 # --- Game of 24 -------------------------------------------------------------

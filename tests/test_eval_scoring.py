@@ -1,8 +1,11 @@
 """Answer extraction and scoring edge cases."""
 
+import json
+from pathlib import Path
+
 import pytest
 
-from eval import check_24, extract_final_answer, parse_number, score
+from eval import check_24, extract_final_answer, extract_numeric_answer, parse_number, score
 from eval.tasks import GAME24, GSM_HARD, Task
 
 
@@ -120,3 +123,80 @@ def test_score_game24(text, ok):
 def test_score_unknown_dataset():
     with pytest.raises(ValueError):
         score(Task(id="x", dataset="other", question="q", answer=1.0), "Final answer: 1")
+
+
+# --- regression fixture from the RQ1 log -------------------------------------------
+
+_CASES = json.loads((Path(__file__).parent / "fixtures" / "scoring_cases.json").read_text(encoding="utf-8"))["cases"]
+
+
+@pytest.mark.parametrize(
+    "case",
+    [pytest.param(c, id=c["run"], marks=pytest.mark.xfail(strict=True, reason=c["why"])) if c.get("known_fn")
+     else pytest.param(c, id=c["run"]) for c in _CASES],
+)
+def test_rq1_log_cases(case):
+    """Hand label (is the model's intended final answer equal to gold?) == scorer."""
+    assert score(gsm(case["gold"]), case["text"]) is case["correct"], case["why"]
+
+
+def test_rq1_log_cases_cover_harnesses_and_both_labels():
+    assert len(_CASES) >= 60
+    assert sum(c["correct"] for c in _CASES) >= 20 and sum(not c["correct"] for c in _CASES) >= 40
+    harnesses = {c["run"].split("/")[1] for c in _CASES}
+    assert harnesses == {"zero_shot", "cot", "pot", "react_python", "reflexion", "plan_and_execute"}
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        # marker line empty: read the next non-blank lines
+        ("5. **Final answer:**\n   Allen's age 10 years from now is **109**.", 109),
+        ("Final answer:\n\n$$\n\\boxed{31}\n$$", 31),
+        ("Final Answer:\n$$\n\\text{Kim has } \\boxed{-352886} \\text{ paintings}\n$$\n\nNote: 5", -352886),
+        # several numbers in prose: the value after the last copula
+        ("Final answer: The total price of the house is $409500.00. It is $9500.00 more than the budget.", 9500),
+        ("Final answer: The total is 12, which is 3 more than Tom.", 12),  # relative clause skipped
+        # answer first: the first number
+        ("Final answer: 12 cookies, which is 3 more than Tom", 12),
+        ("Final answer: 15 dollars (5 * 3)", 15),
+        # expr = value
+        ("Final answer: 10 * 6391777 * 12 = 80301776 feet.", 80301776),
+        # wrapping
+        ("Final answer: <answer> $1,204,550</answer>", 1204550),
+        ("Final answer: } \\boxed{82085200}\n$$", 82085200),
+        ("Final answer: 969704**.", 969704),
+        ("Final answer: $\\frac{3}{4}$", 0.75),
+        # empty last marker: the previous marker
+        ("Final answer: 0.000000516\n\nYes, tiny.\n\nFinal answer:", 5.16e-7),
+    ],
+)
+def test_parse_number_log_shapes(text, expected):
+    assert parse_number(text) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Final answer: a + b = c",
+        "Final answer: <answer>",
+        "Final answer: The problem has no solution.\n\n5 apples were mentioned.",  # words, no number: final
+        "Final answer: approximately",
+        "Final answer: John spent ${total_cost} on ties.",
+        "Reasoning gives 42.\nFinal answer:",  # a marker with nothing after it: no last-number fallback
+    ],
+)
+def test_parse_number_log_shapes_none(text):
+    assert parse_number(text) is None
+
+
+def test_lookahead_is_limited_to_three_nonblank_lines():
+    # (the marker's trailing whitespace swallows the first newline, so line 1 is "$$")
+    assert parse_number("Final answer:\n$$\n\n$$\n**\n```\nThe value is 42") is None
+    assert parse_number("Final answer:\n$$\n\n$$\n**\nThe value is 42") == 42
+
+
+def test_extract_numeric_answer_leaves_harness_span_unchanged():
+    text = "**Final answer:**\n$$\n\\boxed{12}\n$$"
+    assert extract_final_answer(text) == "$$"  # harness-facing span (voting, has-answer): old contract
+    assert extract_numeric_answer(text) == "\\boxed{12}"

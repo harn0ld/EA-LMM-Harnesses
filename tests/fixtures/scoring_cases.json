@@ -1,0 +1,575 @@
+{
+ "_doc": "Hand-labelled GSM-Hard answer texts from the RQ1 log (results/rq1/runs.jsonl, 2026-12-07 snapshot). Only the text after the relevant 'Final answer:' marker (or the last 300 characters when there is none) is stored; each snippet scores like its full answer. `correct` is the hand label: does the model's intended final answer equal gold? `known_fn` cases are intended-correct answers the rule set leaves wrong on purpose.",
+ "cases": [
+  {
+   "run": "qwen3:0.6b/plan_and_execute/gsm_hard-0021/2",
+   "gold": 109.0,
+   "correct": true,
+   "intended": 109.0,
+   "why": "marker line empty; next line 'Allen's age ... is **109**' states 109",
+   "text": "Final answer:**  \n   Allen’s age 10 years from now is **109**."
+  },
+  {
+   "run": "qwen3:0.6b/pot/gsm_hard-0194/1",
+   "gold": 9500.0,
+   "correct": true,
+   "intended": 9500.0,
+   "why": "question asks 'how much more'; last copula clause gives 9500",
+   "text": "Final answer: The total price of the house is $409500.00. It is $9500.00 more than Mrs. Cruz's budget."
+  },
+  {
+   "run": "qwen3:0.6b/pot/gsm_hard-0194/2",
+   "gold": 9500.0,
+   "correct": true,
+   "intended": 9500.0,
+   "why": "question asks 'how much more'; last copula clause gives 9500",
+   "text": "Final answer: The total price of the house is $(409500.00) and it is $9500.00 more than Mrs. Cruz's budget."
+  },
+  {
+   "run": "qwen3:0.6b/pot/gsm_hard-0194/3",
+   "gold": 9500.0,
+   "correct": true,
+   "intended": 9500.0,
+   "why": "question asks 'how much more'; 'additional price ... is $9500.00'",
+   "text": "Final answer: The total price of the house is $409500.00. The additional price compared to Mrs. Cruz's budget is $9500.00."
+  },
+  {
+   "run": "qwen3:0.6b/cot/gsm_hard-0297/2",
+   "gold": 12.0,
+   "correct": true,
+   "intended": 12.0,
+   "why": "marker line empty or LaTeX-wrapped; boxed value on the next lines equals gold",
+   "text": "Final answer:  \n$$\n\\boxed{12}\n$$"
+  },
+  {
+   "run": "qwen3:0.6b/reflexion/gsm_hard-0297/2",
+   "gold": 12.0,
+   "correct": true,
+   "intended": 12.0,
+   "why": "marker line empty or LaTeX-wrapped; boxed value on the next lines equals gold",
+   "text": "Final answer:  \n$$\n\\boxed{12}\n$$"
+  },
+  {
+   "run": "qwen3:0.6b/cot/gsm_hard-0769/3",
+   "gold": 31.0,
+   "correct": true,
+   "intended": 31.0,
+   "why": "marker line empty or LaTeX-wrapped; boxed value on the next lines equals gold",
+   "text": "Final answer:\n\n$$\n\\boxed{31}\n$$"
+  },
+  {
+   "run": "qwen3:0.6b/reflexion/gsm_hard-0769/3",
+   "gold": 31.0,
+   "correct": true,
+   "intended": 31.0,
+   "why": "marker line empty or LaTeX-wrapped; boxed value on the next lines equals gold",
+   "text": "Final answer:\n\n$$\n\\boxed{31}\n$$"
+  },
+  {
+   "run": "qwen3:0.6b/reflexion/gsm_hard-1024/1",
+   "gold": 1080.0,
+   "correct": true,
+   "intended": 1080.0,
+   "why": "marker line empty or LaTeX-wrapped; boxed value on the next lines equals gold",
+   "text": "Final Answer:\n\n$$\n\\boxed{1080} \\text{ kilograms}\n$$"
+  },
+  {
+   "run": "qwen3:1.7b/cot/gsm_hard-0210/0",
+   "gold": 66476740.0,
+   "correct": true,
+   "intended": 66476740.0,
+   "why": "marker line empty or LaTeX-wrapped; boxed value on the next lines equals gold",
+   "text": "Final Answer:\n\n$$\n\\boxed{66476740}\n$$"
+  },
+  {
+   "run": "qwen3:1.7b/reflexion/gsm_hard-0210/0",
+   "gold": 66476740.0,
+   "correct": true,
+   "intended": 66476740.0,
+   "why": "marker line empty or LaTeX-wrapped; boxed value on the next lines equals gold",
+   "text": "Final Answer:\n\n$$\n\\boxed{66476740}\n$$"
+  },
+  {
+   "run": "qwen3:1.7b/cot/gsm_hard-0553/0",
+   "gold": 25857477000.0,
+   "correct": true,
+   "intended": 25857477000.0,
+   "why": "marker line empty or LaTeX-wrapped; boxed value on the next lines equals gold",
+   "text": "Final answer:**\n\n$$\n\\boxed{25857477000}\n$$"
+  },
+  {
+   "run": "qwen3:1.7b/reflexion/gsm_hard-0553/0",
+   "gold": 25857477000.0,
+   "correct": true,
+   "intended": 25857477000.0,
+   "why": "marker line empty or LaTeX-wrapped; boxed value on the next lines equals gold",
+   "text": "Final answer:**\n\n$$\n\\boxed{25857477000}\n$$"
+  },
+  {
+   "run": "qwen3:1.7b/reflexion/gsm_hard-0824/0",
+   "gold": -477579.0,
+   "correct": true,
+   "intended": -477579.0,
+   "why": "boxed -477579 on the display line; the note doubts it but does not change the answer",
+   "text": "Final Answer:\n$$\n\\boxed{-477579}\n$$\n\n**Note:** The result is **not physically meaningful** in this context. The problem is **inconsistent**."
+  },
+  {
+   "run": "qwen3:1.7b/cot/gsm_hard-0883/1",
+   "gold": -352886.0,
+   "correct": true,
+   "intended": -352886.0,
+   "why": "'Kim has \\boxed{-352886} paintings'; the note keeps the answer",
+   "text": "Final Answer:\n\n$$\n\\text{Kim has } \\boxed{-352886} \\text{ paintings}\n$$\n\n(Note: Negative numbers are not typically used for the number of paintings, but the problem is logically consistent in this context.)"
+  },
+  {
+   "run": "qwen3:1.7b/reflexion/gsm_hard-0883/1",
+   "gold": -352886.0,
+   "correct": true,
+   "intended": -352886.0,
+   "why": "'Kim has \\boxed{-352886} paintings'; the note keeps the answer",
+   "text": "Final Answer:\n\n$$\n\\text{Kim has } \\boxed{-352886} \\text{ paintings}\n$$\n\n(Note: Negative numbers are not typically used for the number of paintings, but the problem is logically consistent in this context.)"
+  },
+  {
+   "run": "qwen3:1.7b/cot/gsm_hard-0986/0",
+   "gold": 40556910.0,
+   "correct": true,
+   "intended": 40556910.0,
+   "why": "marker line empty or LaTeX-wrapped; boxed value on the next lines equals gold",
+   "text": "Final Answer:\n\n$$\n\\text{Shawna's father is } \\boxed{40556910} \\text{ years old.}\n$$"
+  },
+  {
+   "run": "qwen3:1.7b/reflexion/gsm_hard-0986/0",
+   "gold": 40556910.0,
+   "correct": true,
+   "intended": 40556910.0,
+   "why": "marker line empty or LaTeX-wrapped; boxed value on the next lines equals gold",
+   "text": "Final Answer:\n\n$$\n\\text{Shawna's father is } \\boxed{40556910} \\text{ years old.}\n$$"
+  },
+  {
+   "run": "qwen3:1.7b/cot/gsm_hard-1122/2",
+   "gold": 2.0,
+   "correct": true,
+   "intended": 2.0,
+   "why": "marker line empty or LaTeX-wrapped; boxed value on the next lines equals gold",
+   "text": "Final Answer:\n\n$$\n\\boxed{2}\n$$"
+  },
+  {
+   "run": "qwen3:1.7b/cot/gsm_hard-1122/3",
+   "gold": 2.0,
+   "correct": true,
+   "intended": 2.0,
+   "why": "marker line empty or LaTeX-wrapped; boxed value on the next lines equals gold",
+   "text": "Final Answer:**\n\n$$\n\\boxed{2}\n$$"
+  },
+  {
+   "run": "qwen3:1.7b/reflexion/gsm_hard-1122/2",
+   "gold": 2.0,
+   "correct": true,
+   "intended": 2.0,
+   "why": "marker line empty or LaTeX-wrapped; boxed value on the next lines equals gold",
+   "text": "Final Answer:\n\n$$\n\\boxed{2}\n$$"
+  },
+  {
+   "run": "qwen3:1.7b/reflexion/gsm_hard-1122/3",
+   "gold": 2.0,
+   "correct": true,
+   "intended": 2.0,
+   "why": "marker line empty or LaTeX-wrapped; boxed value on the next lines equals gold",
+   "text": "Final Answer:**\n\n$$\n\\boxed{2}\n$$"
+  },
+  {
+   "run": "qwen3:4b-instruct-2507-q4_K_M/cot/gsm_hard-0405/3",
+   "gold": 5.158e-07,
+   "correct": true,
+   "intended": 5.158e-07,
+   "why": "last marker empty (output ends); previous marker states 0.000000516 (= gold rounded)",
+   "text": "Final answer: 0.000000516\n\nBut the question says \"how many weeks will it take him to save $80?\"\n\nYes — it's just a tiny fraction.\n\nFinal answer:"
+  },
+  {
+   "run": "qwen3:1.7b/cot/gsm_hard-1288/3",
+   "gold": 5250967.0,
+   "correct": false,
+   "intended": 1.0,
+   "why": "intended answer 1.0 != gold",
+   "text": "Final answer: **1**"
+  },
+  {
+   "run": "qwen3:1.7b/cot/gsm_hard-0727/2",
+   "gold": -4262826.0,
+   "correct": false,
+   "intended": 13.0,
+   "why": "intended answer 13.0 != gold",
+   "text": "Final answer: } \\boxed{13}\n$$"
+  },
+  {
+   "run": "qwen3:0.6b/cot/gsm_hard-1121/0",
+   "gold": 2526675.200000001,
+   "correct": false,
+   "intended": 18950064.0,
+   "why": "incomplete LaTeX expression, no final value",
+   "text": "Final answer: } \\frac{18,950,064 \\times 6,316,688 - 75"
+  },
+  {
+   "run": "qwen3:0.6b/cot/gsm_hard-0676/3",
+   "gold": 2836101.0,
+   "correct": false,
+   "intended": 1048283.0,
+   "why": "intended answer 1048283.0 != gold",
+   "text": "Final answer: 3 cats + 9 dogs + 7 rabbits + 1,044,883 fish + 348,294 gerbils = 1,048,283 pets."
+  },
+  {
+   "run": "qwen3:1.7b/cot/gsm_hard-1086/2",
+   "gold": 4.0,
+   "correct": false,
+   "intended": 40.0,
+   "why": "last marker empty; previous marker says 40 minutes (gold 4)",
+   "text": "Final answer: **Steve will be waiting at his house 40 minutes before Tim finishes the race.**\n\nFinal answer:"
+  },
+  {
+   "run": "qwen3:0.6b/cot/gsm_hard-0584/1",
+   "gold": 511126480.0,
+   "correct": false,
+   "intended": null,
+   "why": "no numeric final answer",
+   "text": "Final answer: <answer>"
+  },
+  {
+   "run": "qwen3:4b-instruct-2507-q4_K_M/cot/gsm_hard-0319/1",
+   "gold": 8.3099e-06,
+   "correct": false,
+   "intended": 610.0,
+   "why": "no marker: output truncated mid-reasoning, no final answer",
+   "text": "en so that:\n\n13,610,160 / 3,610,160 = 3.77?\n\nWait — let's just compute directly:\n\n13,610,160 / 3,610,160\n\nDo the division:\n\n= (13,610,160 / 3,610,160)\n\nUse calculator-style division:\n\n3,610,160 * 3 = 10,830,480  \nSubtract from 13,610,160:  \n13,610,160 - 10,830,480 = 2,779,680\n\nNow 2,779,680 / 3,610,"
+  },
+  {
+   "run": "qwen3:4b-instruct-2507-q4_K_M/cot/gsm_hard-0013/0",
+   "gold": -673649.0,
+   "correct": false,
+   "intended": 24.0,
+   "why": "no marker: output truncated mid-reasoning, no final answer",
+   "text": "the pineapple drink — only the orange drink.\n\nSo all 9 liters of water from pineapple remain.\n\nTotal water in the mixture after spilling:\n\nWater from remaining orange drink: 6 liters  \nWater from pineapple drink: 9 liters  \nTotal water = 6 + 9 = 15 liters\n\nNow, the total mixture is 24 liters — which"
+  },
+  {
+   "run": "qwen3:0.6b/plan_and_execute/gsm_hard-0168/3",
+   "gold": 1002636.9500000002,
+   "correct": false,
+   "intended": 3010391.0,
+   "why": "intended answer 3010391.0 != gold",
+   "text": "Final answer: $ \\boxed{3,010,391} $."
+  },
+  {
+   "run": "qwen3:0.6b/plan_and_execute/gsm_hard-1192/0",
+   "gold": 2585006.0,
+   "correct": false,
+   "intended": 2585646.0,
+   "why": "intended answer 2585646.0 != gold",
+   "text": "Final answer: 2585646**."
+  },
+  {
+   "run": "qwen3:0.6b/plan_and_execute/gsm_hard-0891/2",
+   "gold": 2655254.0,
+   "correct": false,
+   "intended": 2655257.0,
+   "why": "intended answer 2655257.0 != gold",
+   "text": "Final answer: 82 + 13 + 2655185 = 2655257"
+  },
+  {
+   "run": "qwen3:0.6b/plan_and_execute/gsm_hard-0473/1",
+   "gold": 8711665.0,
+   "correct": false,
+   "intended": 640.0,
+   "why": "unevaluated expression '$640 - $8711885'",
+   "text": "Final answer: $640 - $8711885."
+  },
+  {
+   "run": "qwen3:4b-instruct-2507-q4_K_M/plan_and_execute/gsm_hard-0154/0",
+   "gold": -3577710.0,
+   "correct": false,
+   "intended": null,
+   "why": "model declares the problem impossible",
+   "text": "Final answer: The scenario is impossible with the given numbers; there is a contradiction."
+  },
+  {
+   "run": "qwen3:0.6b/plan_and_execute/gsm_hard-0769/3",
+   "gold": 31.0,
+   "correct": false,
+   "intended": null,
+   "why": "no numeric final answer",
+   "text": "Final answer: <answer>"
+  },
+  {
+   "run": "qwen3:4b-instruct-2507-q4_K_M/plan_and_execute/gsm_hard-0031/2",
+   "gold": 800.0,
+   "correct": false,
+   "intended": 4824529.0,
+   "why": "no marker: output truncated mid-reasoning, no final answer",
+   "text": "ains an error.\n\nBut since we are to compute, perhaps the numbers are reversed.\n\nPossibility: \"He spent $4,824,529 on blue ties that cost $48.24 each\" — then $48.24 is reasonable.\n\nBut the problem says: \"cost $4824529 each\" — that is, 4,824,529.\n\nAlternatively, maybe \"He spent $4,824,529 on blue ties"
+  },
+  {
+   "run": "qwen3:1.7b/plan_and_execute/gsm_hard-1141/0",
+   "gold": 17208936.0,
+   "correct": false,
+   "intended": 6.0,
+   "why": "no marker: output truncated mid-reasoning, no final answer",
+   "text": " 2,868,156 = 183,  64 \\times 2,868,156 = 183,  64 \\times 2,868,156 = 183,  64 \\times 2,868,156 = 183,  64 \\times 2,868,156 = 183,  64 \\times 2,868,156 = 183,  64 \\times 2,868,156 = 183,  64 \\times 2,868,156 = 183,  64 \\times 2,868,156 = 183,  64 \\times 2,868,156 = 183,  64 \\times 2,868,156 = 183,  6"
+  },
+  {
+   "run": "qwen3:0.6b/pot/gsm_hard-0456/0",
+   "gold": 17376828000.0,
+   "correct": false,
+   "intended": 420785629338.05,
+   "why": "intended answer 420785629338.05 != gold",
+   "text": "Final answer: James made $420785629338.05"
+  },
+  {
+   "run": "qwen3:0.6b/pot/gsm_hard-0109/2",
+   "gold": -1173896.6,
+   "correct": false,
+   "intended": 1956499.26,
+   "why": "intended answer 1956499.26 != gold",
+   "text": "Final answer: Carl receives $1956499.26 in change."
+  },
+  {
+   "run": "qwen3:0.6b/pot/gsm_hard-0514/1",
+   "gold": 35138596.5,
+   "correct": false,
+   "intended": 0.2,
+   "why": "unformatted f-string template, no value",
+   "text": "Final answer: Marcuss total bill after applying 10% off is: ${total_cost_after_discount:.2f}"
+  },
+  {
+   "run": "qwen3:0.6b/pot/gsm_hard-0973/1",
+   "gold": 10.0,
+   "correct": false,
+   "intended": 0.0,
+   "why": "intended answer 0.0 != gold",
+   "text": "Final answer: Number of classes Manny can miss before the total cost exceeds $7221603 is: 0"
+  },
+  {
+   "run": "qwen3:0.6b/pot/gsm_hard-1177/1",
+   "gold": -48997573.0,
+   "correct": false,
+   "intended": null,
+   "why": "marker followed by code, no value",
+   "text": "Final answer:\nprint(boys_in_third_class)\n```"
+  },
+  {
+   "run": "qwen3:0.6b/pot/gsm_hard-0031/0",
+   "gold": 800.0,
+   "correct": false,
+   "intended": null,
+   "why": "unformatted f-string template, no value",
+   "text": "Final answer: John spent ${total_cost} on ties."
+  },
+  {
+   "run": "qwen3:4b-instruct-2507-q4_K_M/pot/gsm_hard-0223/3",
+   "gold": 289934000.0,
+   "correct": false,
+   "intended": 1800.0,
+   "why": "no marker: output truncated mid-reasoning, no final answer",
+   "text": "urs times rate plus bonus.\n\n# Let's compute it as stated:\n\n# Hours per day = 1449664\n# Days in April = 30\n# Days per week = 5\n# Weeks in April = 30 / 5 = 6\n\n# Total hours = 30 * 1449664\n# Hourly rate = 1449664\n# Earnings from hours = 30 * 1449664 * 1449664\n# Weekly bonus = 6 * 300 = 1800\n\n# But this"
+  },
+  {
+   "run": "qwen3:0.6b/pot/gsm_hard-1256/2",
+   "gold": 25.0,
+   "correct": false,
+   "intended": 0.6666666666666666,
+   "why": "no marker: output truncated mid-reasoning, no final answer",
+   "text": "n 2/3 the time the cat takes. Calculate the average time the two take the sausages.\n\n# First, find the time taken by a dog\ntime_dog = 30 * (2 / 3)\n\n# Then, calculate the total time for both\ntotal_time = time_cat + time_dog\n\n# Print the result\nprint(f\"Average time for both: {total_time} minutes\")\n```"
+  },
+  {
+   "run": "qwen3:0.6b/react_python/gsm_hard-0396/2",
+   "gold": -4487772.5,
+   "correct": false,
+   "intended": 399791.8,
+   "why": "intended answer 399791.8 != gold",
+   "text": "Final answer: $399,791.80"
+  },
+  {
+   "run": "qwen3:0.6b/react_python/gsm_hard-0520/2",
+   "gold": -1879059.0,
+   "correct": false,
+   "intended": 10.0,
+   "why": "intended answer 10.0 != gold",
+   "text": "Final answer: $ 10.00"
+  },
+  {
+   "run": "qwen3:0.6b/react_python/gsm_hard-0187/1",
+   "gold": 712071.6,
+   "correct": false,
+   "intended": 712168.6,
+   "why": "intended answer 712168.6 != gold",
+   "text": "Final answer: 100*0.01 + 40*0.05 + 7120286*0.10 + 40*1.00 = 100 + 20 + 712028.6 + 40 = 712168.60 dollars."
+  },
+  {
+   "run": "qwen3:0.6b/react_python/gsm_hard-0842/1",
+   "gold": 45916.0,
+   "correct": false,
+   "intended": 137748.0,
+   "why": "intended answer 137748.0 != gold",
+   "text": "Final answer: 275496 / 2 = 137748"
+  },
+  {
+   "run": "qwen3:1.7b/react_python/gsm_hard-1254/1",
+   "gold": 160.0,
+   "correct": false,
+   "intended": null,
+   "why": "model says not enough information",
+   "text": "Final answer: The problem does not provide enough information to determine the exact number of red roses."
+  },
+  {
+   "run": "qwen3:1.7b/react_python/gsm_hard-1144/3",
+   "gold": 875904.0,
+   "correct": false,
+   "intended": null,
+   "why": "model says not enough information",
+   "text": "Final answer: The problem does not provide enough information to determine the number of worker bees."
+  },
+  {
+   "run": "qwen3:1.7b/react_python/gsm_hard-1254/0",
+   "gold": 160.0,
+   "correct": false,
+   "intended": 5.0,
+   "why": "no marker: output truncated mid-reasoning, no final answer",
+   "text": "iven the number of pink calla lilies, but we are told that $ p = 5w $. However, we don't have a value for $ w $.\n\nWe are not given the number of pink calla lilies, but we are told that $ p = 5w $. However, we don't have a value for $ w $.\n\nWe are not given the number of pink calla lilies, but we are"
+  },
+  {
+   "run": "qwen3:4b-instruct-2507-q4_K_M/react_python/gsm_hard-0154/0",
+   "gold": -3577710.0,
+   "correct": false,
+   "intended": 1789080.0,
+   "why": "no marker: output truncated mid-reasoning, no final answer",
+   "text": "nce we are to solve it as is, and the calculation leads to a negative number, and the scenario is impossible, I must conclude the third day count cannot be derived as per the given constraints.  \n\nHowever, the problem might have meant that the total over three days is 500, and first day is 1789080 —"
+  },
+  {
+   "run": "qwen3:1.7b/reflexion/gsm_hard-0005/2",
+   "gold": 82085198.0,
+   "correct": false,
+   "intended": 82085200.0,
+   "why": "intended answer 82085200.0 != gold",
+   "text": "Final answer: } \\boxed{82085200}\n$$"
+  },
+  {
+   "run": "qwen3:1.7b/reflexion/gsm_hard-0362/0",
+   "gold": 2.26833e-05,
+   "correct": false,
+   "intended": 551066.625,
+   "why": "intended answer 551066.625 != gold",
+   "text": "Final answer: } \\boxed{551066.625}\n$$"
+  },
+  {
+   "run": "qwen3:0.6b/reflexion/gsm_hard-0293/2",
+   "gold": 9770585.0,
+   "correct": false,
+   "intended": 9770521.0,
+   "why": "intended answer 9770521.0 != gold",
+   "text": "Final answer: <answer> 9770567 - 46 = 9770521 </answer>"
+  },
+  {
+   "run": "qwen3:0.6b/reflexion/gsm_hard-0328/1",
+   "gold": 47567068.0,
+   "correct": false,
+   "intended": 6.0,
+   "why": "unevaluated expression",
+   "text": "Final answer: $6 \\times 7927834 + 4 \\times 16$"
+  },
+  {
+   "run": "qwen3:1.7b/reflexion/gsm_hard-1211/3",
+   "gold": 8908666.0,
+   "correct": false,
+   "intended": 2969558.0,
+   "why": "intended answer 2969558.0 != gold",
+   "text": "Final Answer:\n\n$$\n\\boxed{2969558}\n$$"
+  },
+  {
+   "run": "qwen3:4b-instruct-2507-q4_K_M/reflexion/gsm_hard-0031/0",
+   "gold": 800.0,
+   "correct": false,
+   "intended": null,
+   "why": "model answers 'impossible'",
+   "text": "Final answer: impossible"
+  },
+  {
+   "run": "qwen3:4b-instruct-2507-q4_K_M/reflexion/gsm_hard-0456/1",
+   "gold": 17376828000.0,
+   "correct": false,
+   "intended": 25000.0,
+   "why": "no marker: output truncated mid-reasoning, no final answer",
+   "text": "616% commission on the profits.\"\n\nSo, profit = revenue - cost.\n\nBut we don't know the selling price.\n\nWe only know the cost per car is $25,000 (to the company), and the company paid 30% of that → $7,500.\n\nBut the selling price is not given.\n\nThis is a problem.\n\nUnless... the cars are sold at $25,000"
+  },
+  {
+   "run": "qwen3:4b-instruct-2507-q4_K_M/reflexion/gsm_hard-0223/2",
+   "gold": 289934000.0,
+   "correct": false,
+   "intended": 4.0,
+   "why": "no marker: output truncated mid-reasoning, no final answer",
+   "text": " and has no real-world meaning.\n\nBut perhaps the problem is designed to show that such numbers are absurd — and the answer is zero or something else.\n\nAlternatively — is it possible that \"1449664\" is meant to be **14.49664**?\n\nLet’s suppose a typo: shift = 14.49664 hours per day.\n\nHourly wage = $1,4"
+  },
+  {
+   "run": "qwen3:0.6b/zero_shot/gsm_hard-0537/3",
+   "gold": 235728136.0,
+   "correct": false,
+   "intended": 7013048000.0,
+   "why": "intended answer 7013048000.0 != gold",
+   "text": "Final answer: <answer> $7013048000</answer>"
+  },
+  {
+   "run": "qwen3:0.6b/zero_shot/gsm_hard-0857/2",
+   "gold": 633827710.0,
+   "correct": false,
+   "intended": 1204550.0,
+   "why": "intended answer 1204550.0 != gold",
+   "text": "Final answer: <answer> $1,204,550</answer>"
+  },
+  {
+   "run": "qwen3:1.7b/zero_shot/gsm_hard-0635/3",
+   "gold": 2040087.3384615383,
+   "correct": false,
+   "intended": 2821391.0,
+   "why": "unevaluated expression",
+   "text": "Final answer: 2821391 - (2/5 * 2821391 + 10 + 7/13 * (2821391 - 2/5 * 2821391 - 10))"
+  },
+  {
+   "run": "qwen3:0.6b/zero_shot/gsm_hard-0306/1",
+   "gold": 16416670.0,
+   "correct": false,
+   "intended": 1.0,
+   "why": "intended answer 1.0 != gold",
+   "text": "Final answer: 6566668 / 6566668 = 1 dozen."
+  },
+  {
+   "run": "qwen3:1.7b/zero_shot/gsm_hard-1183/3",
+   "gold": 36976.0,
+   "correct": false,
+   "intended": 3.0,
+   "why": "no marker: output truncated mid-reasoning, no final answer",
+   "text": "r of blue jelly beans be $ x $.  \nThen the number of red jelly beans is $ 0.99x $ (since it is 1% fewer than blue).  \nThe number of green jelly beans is $ 1.01x $ (since it is 1% more than blue).\n\nTotal jelly beans:  \n$$\nx + 0.99x + 1.01x = 3x = 5546400\n$$\n\nSolve for $ x $:  \n$$\nx = \\frac{5546400}{3"
+  },
+  {
+   "run": "qwen3:1.7b/zero_shot/gsm_hard-0842/2",
+   "gold": 45916.0,
+   "correct": false,
+   "intended": 275496.0,
+   "why": "no marker: output truncated mid-reasoning, no final answer",
+   "text": " $, purple as $ p $, and yellow as $ y $.\n\nFrom the problem:\n\n- Red, white, and purple have equal amounts: $ r = w = p $\n- Yellow is half of the mural: $ y = \\frac{1}{2} \\text{ total} $\n- Total paint used: $ r + w + p + y = 275496 $\n\nSince $ r = w = p $, let’s let $ r = w = p = x $. Then:\n\n- $ y = \\"
+  },
+  {
+   "run": "qwen3:0.6b/react_python/gsm_hard-1222/3",
+   "gold": 2467914.0,
+   "correct": true,
+   "known_fn": true,
+   "intended": 2467914.0,
+   "why": "chained prose after '=': the value after the last '=' is an intermediate (9871656); taking the last number instead would break 'Final answer: 15 dollars (5 * 3)'-style answers",
+   "text": "Final answer: 9871664 - 8 = 9871656, then divide by 4: 2467914."
+  },
+  {
+   "run": "qwen3:0.6b/react_python/gsm_hard-0725/0",
+   "gold": 2.0,
+   "correct": true,
+   "known_fn": true,
+   "intended": 2.0,
+   "why": "answer-first span (120 seconds) restated in another unit; the rule keeps the first number of answer-first spans",
+   "text": "Final answer: 120 seconds. 120 seconds is 2 minutes."
+  }
+ ]
+}

@@ -5,26 +5,51 @@ Final-answer convention (all harnesses should ask the model for it):
     Final answer: <answer>
 
 `<answer>` is a number for GSM-Hard and an arithmetic expression for Game of
-24 (for example `Final answer: (10 - 4) * (13 - 9)`). The text after the
-*last* `Final answer:` marker, up to the end of that line, is used.
-The marker is case-insensitive; `**Final answer:**` and `Final Answer -`
-also match.
+24 (for example `Final answer: (10 - 4) * (13 - 9)`). The marker is
+case-insensitive; `**Final answer:**` and `Final Answer -` also match.
 
-Fallbacks, in order, when there is no marker:
-1. the content of the last `\\boxed{...}`;
-2. GSM-Hard: the last number in the text; Game of 24: the last non-empty line.
+`extract_final_answer` is the harness-facing reading of the convention (the
+interpreter uses it to check that a draft has an answer and to vote): the text
+after the *last* marker, up to the end of that line, or the last `\\boxed{...}`
+when there is no marker. It is deliberately unchanged by the scoring rules
+below, so harness behaviour does not depend on the scorer.
 
-GSM-Hard numbers: commas, `$`, `%`, spaces, unicode minus, scientific
-notation and simple fractions `a/b` are accepted. If the answer span contains
-`=`, the part after the last `=` is used (`5 * 3 = 15` gives 15); otherwise
-the first number in the span. Correct if
+GSM-Hard scoring (`extract_numeric_answer`, `parse_number`) reads real model
+output more carefully. Rules, in order:
+
+1. Normalize: unicode minus/times/thin spaces; markdown (`**`, `__`, backticks,
+   `<answer>` tags); LaTeX (`$`, `\\(`, `\\[`, `\\text{..}`, `\\frac{a}{b}` -> a/b,
+   `\\left`, `\\,`); `%`; thousands separators (`1,234`, `1 234`).
+2. Answer span (marker present): the rest of the last marker's line. If that
+   line is empty after normalization (e.g. `**Final answer:**` then a new line,
+   or `Final answer:` then a `$$ \\boxed{12} $$` display block), the first
+   line with content among the next 3 non-blank lines, not crossing another
+   marker. If that window is empty too (the output stops after the marker or
+   only has a `<answer>` placeholder), the previous marker is used instead. A
+   marker line with words but no number (`Final answer: the problem has no
+   solution`) is final: no number, wrong.
+3. Number in the span: the content of the last `\\boxed{}` if any; then, if
+   there is an `=`, the part after the last `=` (`5 * 3 = 15` -> 15); then
+   - one number: that number;
+   - several numbers and the span starts with a number (answer first:
+     `15 dollars (5 * 3)`): the first number;
+   - several numbers in prose (`Allen's age 10 years from now is 109`,
+     `The total is $409500. It is $9500 more than her budget`): the first
+     number after the last copula (`is/are/was/were/equals/will be`, not in a
+     `which is`/`that is` relative clause); without a copula, the first number.
+4. No marker: the last `\\boxed{}`, else the last number in the text.
+
+A span that is an unevaluated expression (`6314246 + 4 * 6314246`) is not
+evaluated: its first number is taken, which is almost always wrong. That is on
+purpose: the model did not state a final value. Correct if
 `math.isclose(pred, gold, rel_tol=1e-8, abs_tol=1e-2)`, so `14053029.67`
 matches `14053029.666...` and rounding to cents is fine.
 
-Game of 24 is checked by a safe AST verifier (no `eval`): only integer
-literals, `+ - * /` and parentheses; the literals must be exactly the puzzle
-numbers as a multiset; the value, computed with exact fractions, must be 24.
-A trailing `= 24` is allowed.
+Game of 24 is checked by a safe AST verifier (no `eval`) on the
+`extract_final_answer` span (fallbacks: last `\\boxed{}`, else the last
+non-empty line): only integer literals, `+ - * /` and parentheses; the
+literals must be exactly the puzzle numbers as a multiset; the value, computed
+with exact fractions, must be 24. A trailing `= 24` is allowed.
 """
 
 from __future__ import annotations
@@ -40,6 +65,7 @@ from .tasks import GAME24, GSM_HARD, Task
 REL_TOL = 1e-8
 ABS_TOL = 1e-2
 MAX_EXPR_LEN = 200
+LOOKAHEAD_LINES = 3  # non-blank lines read after an empty marker line
 
 _MARKER = re.compile(r"final\s+answer\s*\**\s*[:\-]\s*\**", re.IGNORECASE)
 _BOXED = re.compile(r"\\boxed\s*\{")
@@ -48,6 +74,11 @@ _NUMBER = re.compile(
     r"|(?<![\w.])-?\.\d+"
 )
 _UNICODE = str.maketrans({"\u2212": "-", "\u2013": "-", "\u00d7": "*", "\u00f7": "/", "\u2009": "", "\u00a0": " "})
+_LATEX_TEXT = re.compile(r"\\(?:text|textbf|textit|mathrm|mathbf|mbox|operatorname)\s*\{([^{}]*)\}")
+_LATEX_FRAC = re.compile(r"\\(?:frac|dfrac|tfrac)\s*\{([^{}]*)\}\s*\{([^{}]*)\}")
+_LATEX_DROP = re.compile(r"\\(?:left|right|displaystyle|quad|qquad|[,!;:()\[\]])")
+_COPULA = re.compile(r"(?<!\bwhich )(?<!\bthat )\b(?:is|are|was|were|equals|will be)\b", re.IGNORECASE)
+_LEADING_NUMBER = re.compile(r"[\s(\[*`'\"]*[-+]?\.?\d")
 
 
 def _last_boxed(text: str) -> str | None:
@@ -68,10 +99,11 @@ def _last_boxed(text: str) -> str | None:
 
 
 def extract_final_answer(text: str) -> str | None:
-    """Return the answer span by the convention above, or None.
+    """Harness-facing answer span: the rest of the last marker's line (its
+    \\boxed content if any), else the last \\boxed{...}, else None.
 
-    Only the marker and \\boxed rules apply here; the dataset-specific last
-    resort fallbacks are in `parse_number` / `score`.
+    Only the marker and \\boxed rules apply here; scoring uses
+    `extract_numeric_answer` (GSM-Hard) and `_game24_expression` (Game of 24).
     """
     text = text.translate(_UNICODE)
     markers = list(_MARKER.finditer(text))
@@ -80,6 +112,50 @@ def extract_final_answer(text: str) -> str | None:
         span = rest.splitlines()[0] if rest else ""
         boxed = _last_boxed(span)
         return (boxed if boxed is not None else span).strip()
+    boxed = _last_boxed(text)
+    return boxed.strip() if boxed is not None else None
+
+
+def _normalize(span: str) -> str:
+    """Rule 1: drop markdown / LaTeX / tag wrapping and thousands separators."""
+    span = re.sub(r"</?answer>", " ", span, flags=re.IGNORECASE)
+    span = _LATEX_TEXT.sub(r" \1 ", span)
+    span = _LATEX_FRAC.sub(r"\1/\2", span)
+    span = _LATEX_DROP.sub(" ", span)
+    span = span.replace("\\$", "").replace("$", "").replace("\\%", "").replace("%", "")
+    span = span.replace("**", "").replace("__", "").replace("`", "")
+    span = re.sub(r"(?<=\d) (?=\d{3}\b)", "", span)  # 1 234 567
+    return span
+
+
+def _has_content(line: str) -> bool:
+    return bool(re.search(r"[A-Za-z0-9]", re.sub(r"\\[A-Za-z]+", "", _normalize(line))))
+
+
+def _marker_window(text: str, start: int, end: int) -> str | None:
+    """Rule 2 for one marker: the answer span, or None if the window is empty."""
+    lines = text[start:end].split("\n")
+    if _has_content(lines[0]):
+        return lines[0]
+    nonblank = [line for line in lines[1:] if line.strip()][:LOOKAHEAD_LINES]
+    return next((line for line in nonblank if _has_content(line)), None)
+
+
+def extract_numeric_answer(text: str) -> str | None:
+    """GSM-Hard answer span by rules 2 and 4 of the module docstring (raw, not normalized).
+
+    None when there is neither a usable marker nor a \\boxed{}; the caller then
+    falls back to the last number in the text only if there is no marker at all.
+    """
+    text = text.translate(_UNICODE)
+    markers = list(_MARKER.finditer(text))
+    for i in range(len(markers) - 1, -1, -1):
+        end = markers[i + 1].start() if i + 1 < len(markers) else len(text)
+        span = _marker_window(text, markers[i].end(), end)
+        if span is not None:
+            return span.strip()
+    if markers:
+        return None
     boxed = _last_boxed(text)
     return boxed.strip() if boxed is not None else None
 
@@ -95,23 +171,35 @@ def _to_float(token: str) -> float | None:
         return None
 
 
-def _clean_numeric_span(span: str) -> str:
-    span = re.sub(r"\\(?:frac|dfrac|tfrac)\{([^{}]*)\}\{([^{}]*)\}", r"\1/\2", span)
-    span = span.replace("\\$", "").replace("$", "").replace("\\,", "").replace("\\!", "")
-    span = span.replace("\\%", "").replace("%", "")
-    span = re.sub(r"(?<=\d) (?=\d{3}\b)", "", span)  # 1 234 567
+def _span_number(span: str) -> float | None:
+    """Rule 3: the number a span states."""
+    boxed = _last_boxed(span)
+    if boxed is not None:
+        span = boxed
+    span = _normalize(span)
     if "=" in span:
         span = span.rsplit("=", 1)[1]
-    return span
+    numbers = list(_NUMBER.finditer(span))
+    if not numbers:
+        return None
+    pick = numbers[0]
+    if len(numbers) > 1 and not _LEADING_NUMBER.match(span):
+        copulas = list(_COPULA.finditer(span))
+        if copulas:
+            after = next((n for n in numbers if n.start() >= copulas[-1].end()), None)
+            if after is not None:
+                pick = after
+    return _to_float(pick.group())
 
 
 def parse_number(text: str) -> float | None:
     """Extract the numeric final answer from free text (GSM-Hard)."""
     text = text.translate(_UNICODE)
-    span = extract_final_answer(text)
+    span = extract_numeric_answer(text)
     if span is not None:
-        numbers = _NUMBER.findall(_clean_numeric_span(span))
-        return _to_float(numbers[0]) if numbers else None
+        return _span_number(span)
+    if _MARKER.search(text):
+        return None
     numbers = _NUMBER.findall(text.replace("$", "").replace("%", ""))
     return _to_float(numbers[-1]) if numbers else None
 

@@ -15,8 +15,11 @@ Writes to <out_dir>/ (default results/rq1/):
   models.jsonl     one line per model start (Ollama digest, if available)
   runs.jsonl       one line per (model, harness, task, sample): correct, answer, cost, trace
   calls.jsonl      one line per model call (CallLogger)
-Analyze mode reads runs.jsonl and writes:
-  summary.csv, summary.md   pass@k with 95% bootstrap CIs over tasks, cost per run
+Analyze mode reads runs.jsonl, re-scores every run from its stored answer text with
+the current `eval.score` (the run-time `correct` field is ignored unless
+`--stored-correct`), and writes:
+  summary.csv, summary.md   pass@k with 95% bootstrap CIs over tasks, cost per run;
+                            summary.md also lists how many runs re-scoring changed
   acc_vs_cost.png           pass@1 (CI) vs mean calls and mean tokens per run,
                             colour = model, marker = harness
 Uses the test split only for evaluation: nothing here tunes or selects harnesses.
@@ -244,13 +247,54 @@ def run(
 # --- analyze --------------------------------------------------------------------------
 
 
-def analyze(cfg: dict[str, Any], out: Path, *, runs: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
-    """Summary table (CSV + markdown) and the accuracy-vs-cost plot from runs.jsonl."""
+def rescore(runs: list[dict[str, Any]], tasks: Iterable[Task]) -> list[dict[str, Any]]:
+    """Re-score every run from its stored answer text with the current scorer, in place.
+
+    The stored `correct` is what the scorer said when the run was made; a later scorer
+    fix would otherwise not reach the analysis. Each run keeps it as `stored_correct`.
+    Runs whose task is not in `tasks` keep their stored value. Returns one row per
+    (model, harness): runs, stored and rescored correct counts, wrong->right,
+    right->wrong, unscored.
+    """
+    by_id = {t.id: t for t in tasks}
+    rows: dict[tuple[str, str], dict[str, Any]] = {}
+    for r in runs:
+        row = rows.setdefault((r["model"], r["harness"]), {
+            "model": r["model"], "harness": r["harness"], "runs": 0, "stored": 0, "rescored": 0,
+            "to_correct": 0, "to_wrong": 0, "unscored": 0})
+        stored = bool(r["correct"])
+        r["stored_correct"] = stored
+        task = by_id.get(r["task_id"])
+        if task is None:
+            row["unscored"] += 1
+        else:
+            r["correct"] = bool(score(task, r.get("answer") or ""))
+        row["runs"] += 1
+        row["stored"] += stored
+        row["rescored"] += r["correct"]
+        row["to_correct"] += r["correct"] and not stored
+        row["to_wrong"] += stored and not r["correct"]
+    return list(rows.values())
+
+
+def analyze(cfg: dict[str, Any], out: Path, *, runs: list[dict[str, Any]] | None = None,
+            tasks: Iterable[Task] | None = None, use_stored: bool = False) -> list[dict[str, Any]]:
+    """Summary table (CSV + markdown) and the accuracy-vs-cost plot from runs.jsonl.
+
+    Correctness is re-scored from each run's answer text with the current scorer
+    (`rescore`; tasks default to the configured split) unless `use_stored`.
+    """
     runs = read_runs(out / "runs.jsonl") if runs is None else runs
     models, harnesses = list(cfg["models"]), list(cfg["harnesses"])
     runs = [r for r in runs if r["model"] in models and r["harness"] in harnesses]
     if not runs:
         raise SystemExit(f"no runs for the configured models/harnesses in {out / 'runs.jsonl'}")
+    changes: list[dict[str, Any]] = []
+    if not use_stored:
+        if tasks is None:
+            tasks = load_split(cfg["dataset"], cfg["split"])
+        order_mh = {(m, h): (i, j) for i, m in enumerate(models) for j, h in enumerate(harnesses)}
+        changes = sorted(rescore(runs, tasks), key=lambda c: order_mh[(c["model"], c["harness"])])
     for r in runs:
         r["tokens"] = r.get("prompt_tokens", 0) + r.get("completion_tokens", 0)
     bs = cfg["bootstrap"]
@@ -266,7 +310,7 @@ def analyze(cfg: dict[str, Any], out: Path, *, runs: list[dict[str, Any]] | None
 
     write_csv(rows, ks, out / "summary.csv")
     effects = harness_effects(runs, rows, bs)
-    write_markdown(rows, ks, effects, cfg, out / "summary.md")
+    write_markdown(rows, ks, effects, cfg, out / "summary.md", changes=changes, use_stored=use_stored)
     plot_acc_vs_cost(rows, models, harnesses, out / "acc_vs_cost.png")
     return rows
 
@@ -312,7 +356,26 @@ def _fmt(v: Any) -> Any:
     return f"{v:.4f}" if isinstance(v, float) else v
 
 
-def write_markdown(rows, ks, effects, cfg, path: Path) -> None:
+def rescore_lines(changes: list[dict[str, Any]], use_stored: bool = False) -> list[str]:
+    """Markdown section: stored vs re-scored correctness per (model, harness)."""
+    if use_stored:
+        return ["## Scoring", "", "Correctness as stored in runs.jsonl at run time (`--stored-correct`)."]
+    lines = ["## Re-scoring", "",
+             "Correctness is re-scored from each run's stored answer text with the current "
+             "`eval.score`; the run-time value is ignored. Accuracy = mean over runs.", "",
+             "| Model | Harness | Runs | Stored acc | Re-scored acc | Wrong→right | Right→wrong |",
+             "|---|---|---:|---:|---:|---:|---:|"]
+    for c in changes:
+        lines.append(f"| {c['model']} | {c['harness']} | {c['runs']} | {c['stored'] / c['runs']:.3f} | "
+                     f"{c['rescored'] / c['runs']:.3f} | {c['to_correct']} | {c['to_wrong']} |")
+    changed = sum(c["to_correct"] + c["to_wrong"] for c in changes)
+    unscored = sum(c["unscored"] for c in changes)
+    lines += ["", f"{changed} of {sum(c['runs'] for c in changes)} runs changed."
+              + (f" {unscored} runs had no task in the split and kept their stored value." if unscored else "")]
+    return lines
+
+
+def write_markdown(rows, ks, effects, cfg, path: Path, *, changes=(), use_stored: bool = False) -> None:
     alpha = float(cfg["bootstrap"]["alpha"])
     ci = f"{round(100 * (1 - alpha))}% CI"
     lines = [
@@ -346,6 +409,7 @@ def write_markdown(rows, ks, effects, cfg, path: Path) -> None:
         for e in effects:
             lines.append(f"| {e['model']} | {e['best']} | {e['worst']} | "
                          f"{e['diff']:+.3f} [{e['lo']:+.3f}, {e['hi']:+.3f}] | {e['tasks']} |")
+    lines += [""] + rescore_lines(list(changes), use_stored)
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
@@ -393,6 +457,8 @@ def main(argv: list[str] | None = None, *, backend: Backend | None = None,
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("config", type=Path, nargs="?", default=ROOT / "experiments" / "rq1.yaml")
     ap.add_argument("--analyze", action="store_true", help="only build the summary and plot from runs.jsonl")
+    ap.add_argument("--stored-correct", action="store_true",
+                    help="with --analyze: use the run-time `correct` field instead of re-scoring the answers")
     ap.add_argument("--limit", type=int, default=None, help="smoke test: first N tasks of the split")
     ap.add_argument("--models", nargs="*", default=None, help="override the config's model list")
     ap.add_argument("--out", type=Path, default=None, help="output directory (default: config out_dir)")
@@ -404,7 +470,7 @@ def main(argv: list[str] | None = None, *, backend: Backend | None = None,
     out = args.out or ROOT / cfg["out_dir"]
 
     if args.analyze:
-        rows = analyze(cfg, out)
+        rows = analyze(cfg, out, tasks=tasks, use_stored=args.stored_correct)
         print((out / "summary.md").read_text(encoding="utf-8"))
         print("Caveat: " + TEMPERATURE_CAVEAT.format(t=cfg["temperature"]))
         print(f"wrote {out / 'summary.csv'}, {out / 'summary.md'}, {out / 'acc_vs_cost.png'} ({len(rows)} rows)")

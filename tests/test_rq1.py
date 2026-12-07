@@ -206,6 +206,38 @@ def test_analyze_writes_table_and_plot(tmp_path):
     assert (tmp_path / "acc_vs_cost.png").stat().st_size > 1000
 
 
+def test_analyze_rescores_stored_answers(tmp_path):
+    """--analyze trusts the answer text, not the run-time `correct` field."""
+    cfg = small_cfg(models=["m"], harnesses=["cot", "pot"], n_samples=1)
+
+    def rec(harness, task_id, correct, answer):
+        return {"model": "m", "harness": harness, "task_id": task_id, "sample": 0, "correct": correct,
+                "answer": answer, "calls": 1, "prompt_tokens": 1, "completion_tokens": 1,
+                "sandbox_runs": 0, "budget_exhausted": False, "time_s": 0.1, "error": None}
+
+    def make_runs():
+        return [
+            rec("cot", "t0", False, "**Final answer:**\n$$\n\\boxed{42}\n$$"),  # old scorer missed it
+            rec("cot", "t1", True, "Final answer: 42"),  # stored wrongly as correct (gold 7)
+            rec("cot", "t2", True, "Final answer: 42"),
+            rec("pot", "t0", False, "Final answer: 41"),
+            rec("pot", "t1", False, "Final answer: 7"),
+            rec("pot", "x9", True, "anything"),  # task not in the split: stored value kept
+        ]
+
+    rows = rq1.analyze(cfg, tmp_path, runs=make_runs(), tasks=TASKS)
+    acc = {r["harness"]: r["pass@1"] for r in rows}
+    assert acc["cot"] == pytest.approx(2 / 3)
+    md = (tmp_path / "summary.md").read_text()
+    assert "## Re-scoring" in md
+    assert "| m | cot | 3 | 0.667 | 0.667 | 1 | 1 |" in md
+    assert "| m | pot | 3 | 0.333 | 0.667 | 1 | 0 |" in md
+    assert "1 runs had no task in the split" in md
+    stored = {r["harness"]: r["pass@1"] for r in rq1.analyze(cfg, tmp_path, runs=make_runs(), use_stored=True)}
+    assert stored["pot"] == pytest.approx(1 / 3)
+    assert "Re-scoring" not in (tmp_path / "summary.md").read_text()
+
+
 def test_main_limit_smoke_with_fake_backend(tmp_path, capsys):
     out = tmp_path / "smoke"
     argv = [str(ROOT / "experiments" / "rq1.yaml"), "--limit", "1", "--out", str(out),

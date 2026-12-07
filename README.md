@@ -101,7 +101,9 @@ sample), giving pass@1 and pass@4 (unbiased estimator) with 95% bootstrap CIs ov
 tasks. About 26 h; models run one after another and the run is resumable.
 All harnesses are sampled at T = 0.7, so pass@1 is the expected single-sample
 accuracy at T = 0.7, not each harness's accuracy at its own T = 0 setting (the
-`--analyze` output repeats this caveat).
+`--analyze` output repeats this caveat). `--analyze` re-scores every run from its
+stored answer text with the current scorer (the run-time `correct` field is ignored
+unless `--stored-correct`) and lists how many runs that changed.
 
 ```bash
 uv run python experiments/rq1.py experiments/rq1.yaml              # run / resume

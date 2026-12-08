@@ -1,0 +1,28 @@
+# Claude / agent files
+.claude/
+CLAUDE.md
+CLAUDE.local.md
+AGENTS.md
+docs/
+.mcp.json
+
+# Secrets
+.env
+.env.*
+*.key
+*_api_key*
+secrets.*
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Large experiment logs (plots and small summaries stay tracked)
+results/**/*.jsonl
+results/**/checkpoint.pkl
+
+
+# Downloaded datasets (splits in data/splits/ stay tracked)
+data/raw/

@@ -1,0 +1,12 @@
+# Zero-shot: one call, the answer directly, no reasoning asked for.
+name: zero_shot
+params:
+  temperature: 0.0
+  max_tokens: 128
+  max_calls: 1
+body:
+  type: cot
+  prompt: |-
+    Problem: {question}
+
+    Give only the answer, without any explanation. Reply with one line: 'Final answer: <answer>'.

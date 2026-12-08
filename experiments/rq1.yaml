@@ -1,0 +1,55 @@
+# RQ1 (M1, issue #8): the six hand-made harnesses x 3 models on the GSM-Hard test split.
+#
+#   uv run python experiments/rq1.py experiments/rq1.yaml              # run (resumable)
+#   uv run python experiments/rq1.py experiments/rq1.yaml --analyze    # table + plot
+#
+# Budget (experiments/budget_m2.md, section 3c): about 26 h for n = 4 samples.
+# Models run one after another (one model loaded at a time), task-major inside a model
+# (task 1 x all harnesses x all samples, then task 2, ...), so an interrupted run still
+# has every harness on the same tasks. Re-running the same command resumes: every
+# (model, harness, task, sample) already in runs.jsonl is skipped.
+name: rq1
+dataset: gsm_hard
+split: test                      # 200 tasks; never used for tuning or selection
+
+models:                          # in run order
+  - qwen3:0.6b
+  - qwen3:1.7b
+  # Not `qwen3:4b`: that tag is Qwen3-4B-Thinking-2507, which ignores think=False
+  # (experiments/budget_m2.md, section 1). The instruct-2507 build is non-thinking.
+  - qwen3:4b-instruct-2507-q4_K_M
+
+harnesses:                       # experiments/harnesses/<name>.yaml
+  - zero_shot
+  - cot
+  - pot
+  - react_python
+  - reflexion
+  - plan_and_execute
+
+# Sampling. The baselines are defined at T = 0; for pass@k every model call of a
+# sample runs at `temperature` instead (it replaces the genotype's params.temperature;
+# the baselines set no per-block temperature). 0.7 is Qwen's recommended temperature
+# for non-thinking mode; top_p / top_k stay at the Ollama model defaults.
+# Sample s uses seed = seed_base + s * seed_stride; the interpreter adds the call index
+# within the run (seed, seed + 1, ...), so the stride must exceed max_calls.
+n_samples: 4
+temperature: 0.7
+seed_base: 0
+seed_stride: 1000
+
+ks: [1, 4]                       # pass@k with the unbiased estimator (n >= k)
+
+bootstrap:
+  B: 10000
+  alpha: 0.05
+  seed: 0
+
+# A run whose model call fails (e.g. Ollama HTTP 500 "token repeat limit reached")
+# is logged with `error` and counts as wrong. On resume it is retried if
+# `retry_errors` is true. After `max_consecutive_errors` failures in a row the
+# runner stops (Ollama is probably down) instead of filling the log with errors.
+retry_errors: true
+max_consecutive_errors: 10
+
+out_dir: results/rq1

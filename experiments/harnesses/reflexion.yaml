@@ -1,0 +1,44 @@
+# Reflexion (Shinn et al. 2023): actor (CoT) -> self-evaluation -> verbal
+# reflection kept as memory for the next trial. There is no ground truth at
+# run time, so the evaluator is the model itself; the same call also writes the
+# reflection (what went wrong and how to fix it), which retry feeds back.
+name: reflexion
+params:
+  temperature: 0.0
+  max_tokens: 1024
+  max_calls: 6
+body:
+  type: retry
+  max_retries: 2
+  note: |-
+    Your previous attempt was judged wrong.
+    Previous attempt:
+    {draft}
+
+    Reflection:
+    {feedback}
+
+    Use the reflection to avoid the same mistake.
+  body:
+    type: seq
+    steps:
+      - type: cot
+        new_conversation: true
+        prompt: |-
+          Solve the following problem. Think step by step.
+
+          Problem: {question}
+
+          {answer_format}
+      - type: verify
+        method: model
+        max_tokens: 512
+        prompt: |-
+          Problem: {question}
+
+          Proposed solution:
+          {draft}
+
+          Check every step of the solution. If there is a mistake, say in one or two
+          sentences what is wrong and how to fix it.
+          End with 'VERDICT: CORRECT' or 'VERDICT: INCORRECT'.

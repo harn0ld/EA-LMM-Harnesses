@@ -1,5 +1,10 @@
 # Throughput and M2 budget (issue #7)
 
+> **Scope change (2026-12-08):** M2 was reduced to evolution on Qwen3 1.7B only (3 seeds and
+> 2 operator ablations at the pilot's settings, test evaluation, equal-budget baselines, transfer),
+> about 29 h of machine time. Sections 3 and 4 below are the estimate for the original, full M2
+> (~212 h) and are kept for reference.
+
 Measured on 2026-12-06, MacBook Air M4, 16 GB RAM, Ollama, one model loaded at a time,
 one request at a time (no `OLLAMA_NUM_PARALLEL`). Workload: the six hand-made baseline
 harnesses (`experiments/harnesses/`) on GSM-Hard **search** tasks, task-major (each task

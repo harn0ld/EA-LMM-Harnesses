@@ -1,0 +1,40 @@
+# M2 (issue #12): main NSGA-II run, Qwen3 1.7B, classical + LLM operators, seed 1.
+# Same settings as the M1 pilot (experiments/pilot_1.7b.yaml); the pilot run is seed 0 of the main experiment.
+#
+#   uv run python experiments/evolve.py experiments/m2_1.7b_s1.yaml
+#
+# About 4 h on qwen3:1.7b (MacBook Air M4).
+name: m2_1.7b
+model: qwen3:1.7b
+dataset: gsm_hard
+seed: 1
+
+pop_size: 8
+generations: 5
+minibatch_size: 15        # drawn from the 50 search tasks, fixed within a generation
+cost_metric: calls        # calls | tokens (mean per task); anything else is an error
+track_size: 15            # fixed tracking subset (search split) scored for every survivor, so the
+                          # fitness curve is comparable across generations; ~+300 runs; 0 = off
+elite_rounds: 2           # survivors are re-evaluated with a fresh sample per task (round 1 seed);
+                          # fitness = mean over rounds. Deterministic (T = 0) genotypes keep 1 round.
+init: baselines           # baselines | random
+
+operator_probs:           # one operator per offspring, normalized
+  classical_mutation: 0.35
+  classical_crossover: 0.15
+  llm_mutation: 0.35
+  llm_crossover: 0.15
+
+# Final selection: the whole Pareto front of the last population on the full val split;
+# best val accuracy wins (ties: lower cost).
+val_size: null            # null = all 100 val tasks
+val_max_candidates: null  # null = every front member
+val_baselines: false      # baselines are T = 0, already scored on val in the pilot run (seed 0); saves ~1 h
+
+claude:
+  model: claude-haiku-5-5
+  run_cap_usd: 3.0        # per-run cap; the global $30 cap (fixed ledger) always applies
+  max_tokens: 4096
+  max_attempts: 3
+
+out_dir: results/evolve

@@ -1,0 +1,36 @@
+name: g1-13
+params:
+  temperature: 0.0
+  max_tokens: 1024
+  max_calls: 3
+  answer_format: 'End your response with a line of the form ''Final answer: <answer>''.'
+body:
+  type: seq
+  steps:
+  - type: cot
+    prompt: 'Solve the following problem. Think step by step.
+
+
+      Problem: {question}
+
+
+      {answer_format}'
+  - type: run_python
+    new_conversation: true
+    max_turns: 1
+    final_from_stdout: true
+    timeout_s: 8.0
+    prompt: 'Write a Python program that computes the answer to this problem.
+
+      Put the code in one ```python block. The program must print only the final answer.
+
+
+      Problem: {question}
+
+
+      A previous attempt concluded:
+
+      {draft}
+
+
+      Check it with code and print the final answer.'

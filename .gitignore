@@ -21,6 +21,7 @@ __pycache__/
 
 # Large experiment logs (plots and small summaries stay tracked)
 results/**/*.jsonl
+results/**/checkpoint.pkl
 
 
 # Downloaded datasets (splits in data/splits/ stay tracked)

@@ -23,6 +23,7 @@ Python overhead were below 1.5% of wall time for every model).
 | qwen3:0.6b | 0.5 | 0.95 | 3134 | 146 | 1.0 | 26 |
 | qwen3:1.7b | 1.3 | 0.27 | 678 | 63 | 3.8 | 12 |
 | qwen3:4b (*) | 2.1 | 0.04 | 234 | 29 | 27.2 | 3 |
+| qwen3:4b-instruct-2507-q4_K_M | 1.7 | 0.10 | 387 | 31 | 10.1 | 7 |
 | qwen3:8b | 5.1 | 0.08 | 156 | 16 | 13.0 | 6 |
 
 Prompt tok/s is low in absolute terms because prompts are short (100–900 tokens), so
@@ -42,14 +43,15 @@ check with `ollama show` that it is not thinking-only, pin it by digest, and re-
 **Update (#8):** the 4B model for RQ1 and M2 is `qwen3:4b-instruct-2507-q4_K_M`.
 It is now the default in `experiments/throughput.py` and the 4B entry in
 `experiments/rq1.yaml`; the README pulls it instead of `qwen3:4b`. The `qwen3:4b`
-rows in this file (and in `results/throughput/m1/`) are still from the thinking build
-until 4B is re-measured.
-The 4B token **rates** above are still valid (they do not depend on what the model
-writes). Below, the 4B **per-task** figures are estimates: the mean token profile of
-1.7B and 8B, timed at the measured 4B rates. The same formula
-(prompt tokens / prompt rate + generated tokens / generation rate) reproduces the
-measured per-task times of 0.6B, 1.7B and 8B within 0.3 s for 16 of 18 harness/model
-pairs (8B react_python: 1.0 s off; 8B zero_shot: off by one failed call).
+row above is the thinking build, kept for the record.
+
+**Update (2026-12-07):** 4B instruct re-measured (7 search tasks, 705 s, 0 failed calls):
+
+    uv run python experiments/throughput.py --models qwen3:4b-instruct-2507-q4_K_M --budget-s 540 --out results/throughput/m1-4b-instruct
+
+All 4B figures below are measured. The instruct model writes longer answers than the
+earlier estimate assumed (cot: 547 generated tokens instead of ~380), so 4B is about
+38% slower per task than estimated. The full RQ1 run agrees: 18.0 s per run at T = 0.7.
 
 Ollama occasionally returns HTTP 500 "token repeat limit reached" (3 of 428 calls:
 two on 0.6B react_python, one on 8B zero_shot). The harness run then fails. The
@@ -76,12 +78,12 @@ are tiny); RQ1 measures it properly on test.
 | 1.7b | react_python | 1.83 | 522 | 236 | 4.4 | 0.42 |
 | 1.7b | reflexion | 2.00 | 664 | 761 | 13.3 | 0.33 |
 | 1.7b | plan_and_execute | 2.00 | 423 | 387 | 6.7 | 0.33 |
-| 4b (est.) | zero_shot | 1.00 | 95 | 12 | 0.8 | – |
-| 4b (est.) | cot | 1.00 | 109 | 382 | 13.8 | – |
-| 4b (est.) | pot | 1.00 | 112 | 98 | 3.9 | – |
-| 4b (est.) | react_python | 2.25 | 691 | 226 | 10.8 | – |
-| 4b (est.) | reflexion | 2.17 | 723 | 741 | 28.9 | – |
-| 4b (est.) | plan_and_execute | 2.00 | 383 | 374 | 14.7 | – |
+| 4b | zero_shot | 1.00 | 95 | 12 | 1.0 | 0.14 |
+| 4b | cot | 1.00 | 101 | 547 | 18.6 | 0.71 |
+| 4b | pot | 1.00 | 104 | 129 | 5.1 | 0.71 |
+| 4b | react_python | 2.57 | 981 | 311 | 11.2 | 0.71 |
+| 4b | reflexion | 2.43 | 1264 | 1323 | 45.3 | 0.86 |
+| 4b | plan_and_execute | 2.00 | 357 | 588 | 19.6 | 0.43 |
 | 8b | zero_shot | 1.00 | 87 | 9 | 2.8 | 0.00 |
 | 8b | cot | 1.00 | 108 | 347 | 23.1 | 0.67 |
 | 8b | pot | 1.00 | 111 | 105 | 7.8 | 0.67 |
@@ -90,11 +92,11 @@ are tiny); RQ1 measures it properly on test.
 | 8b | plan_and_execute | 2.00 | 342 | 360 | 25.6 | 0.50 |
 
 Mean over the six harnesses ("baseline mix"), in seconds per task:
-0.6B 1.6, 1.7B 5.6, 4B 12.2 (est.), 8B 21.6. Costliest harness (reflexion):
-2.9 / 13.3 / 28.9 / 52.2 s. Time is driven by generated tokens, not by calls:
+0.6B 1.6, 1.7B 5.6, 4B 16.8, 8B 21.6. Costliest harness (reflexion):
+2.9 / 13.3 / 45.3 / 52.2 s. Time is driven by generated tokens, not by calls:
 cot (1 call, ~400 tokens) costs more than react_python (~2 calls, ~230 tokens).
 
-Uncertainty: 1.7B used 12 tasks and 8B 6 tasks, so per-harness times are rough
+Uncertainty: 1.7B used 12 tasks, 4B 7 tasks and 8B 6 tasks, so per-harness times are rough
 (about ±30%). The baselines run at temperature 0; sampled runs (T > 0, for pass@k)
 may produce somewhat longer answers.
 
@@ -120,7 +122,7 @@ For G = 10 this is 5500 + 1000 + 500 = 7000 evaluations.
 |---|---:|---:|---:|---:|---:|
 | 0.6B | 3.1 h | 2.5 h | 2.0 h | 1.8 h | 5.5 h |
 | 1.7B | 10.8 h | 8.9 h | 7.1 h | 6.2 h | 25.8 h |
-| 4B (est.) | 23.6 h | 19.6 h | 15.5 h | 13.5 h | 56.2 h |
+| 4B | 32.7 h | 27.1 h | 21.5 h | 18.7 h | 88.1 h |
 | 8B | 42.1 h | 34.9 h | 27.7 h | 24.0 h | 101.4 h |
 
 (8B gets no evolution in the plan; it is listed for comparison only.)
@@ -129,23 +131,25 @@ For G = 10 this is 5500 + 1000 + 500 = 7000 evaluations.
 
 | Experiment (spec section 3, M2) | G = 10 | G = 8 | G = 6 |
 |---|---:|---:|---:|
-| Main NSGA-II, 0.6B/1.7B/4B × 3 seeds | 112.5 h | 93.2 h | 73.9 h |
+| Main NSGA-II, 0.6B/1.7B/4B × 3 seeds | 139.8 h | 115.5 h | 91.8 h |
 | Operator ablation, 1.7B, classical + LLM, 1 seed ("both" reused from main) | 21.6 h | 17.9 h | 14.2 h |
 | MAP-Elites, 1.7B, 1 seed | 10.8 h | 8.9 h | 7.1 h |
 | Random start, 1.7B, 1 seed | 10.8 h | 8.9 h | 7.1 h |
-| Meta-Harness proposer, 3 models, 1 seed (same evaluation count) | 37.5 h | 31.1 h | 24.6 h |
-| Best-of-N + self-consistency at ~3 calls, test 200, 3 models | 7.4 h | 7.4 h | 7.4 h |
-| Test evaluation of the winners on their own model | 5.5 h | 5.5 h | 5.5 h |
-| Transfer: 3 winners × 4 models (incl. 8B) × (200 GSM-Hard + 100 Game of 24) | 10.2 h | 10.2 h | 10.2 h |
-| **Total** | **216 h (9.0 days)** | **183 h (7.6 days)** | **150 h (6.3 days)** |
+| Meta-Harness proposer, 3 models, 1 seed (same evaluation count) | 46.6 h | 38.5 h | 30.6 h |
+| Best-of-N + self-consistency at ~3 calls, test 200, 3 models | 9.2 h | 9.2 h | 9.2 h |
+| Test evaluation of the winners on their own model | 6.8 h | 6.8 h | 6.8 h |
+| Transfer: 3 winners × 4 models (incl. 8B) × (200 GSM-Hard + 100 Game of 24) | 11.3 h | 11.3 h | 11.3 h |
+| **Total** | **257 h (10.7 days)** | **217 h (9.0 days)** | **178 h (7.4 days)** |
 
-A second ablation seed adds 21.6 h at G = 10. The 4B runs are 63% of the main
-experiment's time.
+The last three rows were estimated with the old 4B figure; their 4B share is scaled by
+the measured/estimated ratio (16.8 / 12.2). A second ablation seed adds 21.6 h at
+G = 10. The 4B runs are 70% of the main experiment's time.
 
 ### (c) RQ1 for #8: 6 harnesses × 3 models × 200 test tasks
 
 Time for **one sample per task** (6 × 200 = 1200 evaluations per model):
-0.6B 0.5 h, 1.7B 1.9 h, 4B 4.1 h (est.); all three 6.4 h.
+0.6B 0.5 h, 1.7B 1.9 h, 4B 5.6 h; all three 8.0 h.
+Actual RQ1 (n = 4, T = 0.7, 4800 runs per model): 4B took about 24 h.
 
 | Samples per task n | Gives | Time (0.6B + 1.7B + 4B) |
 |---|---|---:|
@@ -158,11 +162,12 @@ n = 16 for everything (103 h, 4.3 days) is not worth it in M1.
 ## 4. Recommendations
 
 **NSGA-II generations.** Keep 10 generations for 0.6B and 1.7B (3 h and 11 h per run).
-Cut **4B to 6 generations** (15.5 h per run instead of 23.6 h). With this, the M2 matrix
-is about **184 h (~7.7 days of machine time)**, the same as a uniform G = 8, but the
+Cut **4B to 6 generations** (21.5 h per run instead of 32.7 h). With this, the M2 matrix
+is about **212 h (~8.8 days of machine time)**, close to a uniform G = 8, but the
 working model (1.7B) and all ablations keep the full 10 generations. Do not cut seeds.
-If the M2 calendar has less than about 8 machine-days, fall back to a **uniform G = 6
-(150 h)**. The M1 pilot (1 run, 1.7B, G = 10) takes about 11 h.
+If the M2 calendar has less than about 9 machine-days, fall back to a **uniform G = 6
+(178 h)**. The M1 pilot (1 run, 1.7B, population 8, G = 5) took 2.8 h of evolution
+plus val selection (about 4 h in total).
 Further levers if needed, in this order: lower `max_tokens` on long-reasoning blocks
 (time follows generated tokens), cache evaluations of identical (genotype, task, seed)
 triples, try `OLLAMA_NUM_PARALLEL` > 1 for 0.6B/1.7B (not measured here), MLX as in
@@ -176,5 +181,5 @@ greedy (T = 0) pass@1 from one run, since the harnesses are defined at T = 0; it
 included in the n = 4 budget only if one of the four samples is greedy, otherwise add
 6.4 h.
 
-**Before #8:** fix the 4B model tag (section 1) and re-measure 4B; then replace the
-estimated 4B rows above with measured ones.
+(Done: the 4B tag is fixed and 4B is re-measured; RQ1 used n = 4 only, without the
+n = 16 subset.)

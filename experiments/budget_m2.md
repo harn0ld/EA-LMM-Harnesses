@@ -1,8 +1,8 @@
 # Throughput and M2 budget (issue #7)
 
-> **Scope change (2026-12-08):** M2 was reduced to evolution on Qwen3 1.7B only (3 seeds and
-> 2 operator ablations at the pilot's settings, test evaluation, equal-budget baselines, transfer),
-> about 29 h of machine time. Sections 3 and 4 below are the estimate for the original, full M2
+> **Scope change (2026-12-08):** M2 was reduced to evolution on Qwen3 1.7B and 0.6B (3 seeds each,
+> 2 operator ablations on 1.7B, pilot settings; test evaluation, equal-budget baselines, transfer),
+> about 34 h of machine time. Sections 3 and 4 below are the estimate for the original, full M2
 > (~212 h) and are kept for reference.
 
 Measured on 2026-12-06, MacBook Air M4, 16 GB RAM, Ollama, one model loaded at a time,

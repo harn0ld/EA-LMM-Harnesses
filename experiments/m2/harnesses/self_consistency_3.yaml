@@ -1,0 +1,18 @@
+# Self-consistency (Wang et al. 2023), N = 3 (issue #13): three independent CoT samples,
+# majority vote over the final answers (ties: the earliest sample). 3 model calls per task,
+# matched to the evolved 1.7B winner (pilot g1-13: 2.76 calls per task on val).
+name: self_consistency_3
+params:
+  temperature: 0.7
+  max_tokens: 1024
+  max_calls: 3
+body:
+  type: seq
+  steps:
+  - type: sample_n
+    n: 3
+    temperature: 0.7
+    body:
+      type: cot
+  - type: vote
+    method: majority

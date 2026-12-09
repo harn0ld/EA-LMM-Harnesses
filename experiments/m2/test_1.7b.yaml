@@ -1,0 +1,35 @@
+# M2 (issues #12, #13): evolved 1.7B winners vs the hand-made harnesses vs best-of-N and
+# self-consistency at equal calls, on GSM-Hard test, Qwen3 1.7B. Same protocol as RQ1
+# (n = 4 at T = 0.7, same seeds); the six hand-made harnesses are reused from results/rq1.
+#
+#   uv run python experiments/rq1.py experiments/m2/test_1.7b.yaml             # run / resume
+#   uv run python experiments/rq1.py experiments/m2/test_1.7b.yaml --analyze   # table + plot
+#
+# Winner per evolution run (selected on val, whole last Pareto front):
+#   seed 0 (M1 pilot)     g1-13  CoT draft, then a code check       -> evo_1.7b_s0
+#   seed 1                g4-34  PoT with retry/sample (1 call cap) -> evo_1.7b_s1
+#   seed 2                g0-2   identical to the hand-made `cot`   -> reported as cot
+#   ablation classical    g0-2   identical to the hand-made `cot`   -> reported as cot
+#   ablation LLM only     g5-43  two-turn PoT                       -> evo_1.7b_llm
+name: m2_test_1.7b
+dataset: gsm_hard
+split: test
+models: [qwen3:1.7b]
+harnesses: [zero_shot, cot, pot, react_python, reflexion, plan_and_execute,
+            evo_1.7b_s0, evo_1.7b_s1, evo_1.7b_llm, best_of_3, self_consistency_3]
+harness_files:
+  evo_1.7b_s0: results/evolve/pilot_1.7b-s0-20261207-180805/best.yaml
+  evo_1.7b_s1: results/evolve/m2_1.7b-s1-20261208-103446/best.yaml
+  evo_1.7b_llm: results/evolve/m2_1.7b_llm-s0-20261208-185451/best.yaml
+  best_of_3: experiments/m2/harnesses/best_of_3.yaml
+  self_consistency_3: experiments/m2/harnesses/self_consistency_3.yaml
+reuse_runs: [results/rq1/runs.jsonl]
+contrasts:
+  - [evo_1.7b_s0, best_handmade]
+  - [evo_1.7b_s1, best_handmade]
+  - [evo_1.7b_llm, best_handmade]
+  - [evo_1.7b_s0, best_of_3]
+  - [evo_1.7b_s0, self_consistency_3]
+  - [self_consistency_3, best_handmade]
+  - [best_of_3, best_handmade]
+out_dir: results/m2/test_1.7b

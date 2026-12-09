@@ -1,0 +1,25 @@
+name: m2_1.7b
+model: qwen3:1.7b
+dataset: gsm_hard
+out_dir: results/evolve
+claude:
+  model: claude-haiku-5-5
+  run_cap_usd: 3.0
+  max_tokens: 4096
+  max_attempts: 3
+seed: 2
+pop_size: 8
+generations: 5
+minibatch_size: 15
+cost_metric: calls
+track_size: 15
+elite_rounds: 2
+init: baselines
+operator_probs:
+  classical_mutation: 0.35
+  classical_crossover: 0.15
+  llm_mutation: 0.35
+  llm_crossover: 0.15
+val_size: null
+val_max_candidates: null
+val_baselines: false

@@ -1,0 +1,23 @@
+name: g5-43
+params:
+  temperature: 0.0
+  max_tokens: 1024
+  max_calls: 2
+  answer_format: 'End your response with a line of the form ''Final answer: <answer>''.'
+body:
+  type: run_python
+  prompt: 'Solve the following problem by writing a short Python program that computes the answer. Use
+    exact arithmetic (integers or fractions). The program must only compute and print the bare numeric
+    answer with print(answer), e.g. print(42). Do not write the words ''Final answer'' inside the code.
+
+
+    Problem: {question}
+
+
+    {answer_format}'
+  observation: '{result}'
+  max_turns: 2
+  final_from_stdout: true
+  timeout_s: 10.0
+  memory_mb: 512
+  new_conversation: false

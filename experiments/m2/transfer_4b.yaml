@@ -1,0 +1,17 @@
+# M2 (issue #17, RQ5): the best 1.7B winner (pilot g1-13) transferred to Qwen3 4B instruct,
+# vs the hand-made harnesses on GSM-Hard test. Same protocol as RQ1; the six hand-made
+# harnesses are reused from results/rq1. Slowest part of M2 (4B: ~17 s per harness run).
+#
+#   uv run python experiments/rq1.py experiments/m2/transfer_4b.yaml [--analyze]
+name: m2_transfer_4b
+dataset: gsm_hard
+split: test
+models: [qwen3:4b-instruct-2507-q4_K_M]
+harnesses: [zero_shot, cot, pot, react_python, reflexion, plan_and_execute, evo_1.7b_s0]
+harness_files:
+  evo_1.7b_s0: results/evolve/pilot_1.7b-s0-20261207-180805/best.yaml
+reuse_runs: [results/rq1/runs.jsonl]
+contrasts:
+  - [evo_1.7b_s0, best_handmade]
+  - [evo_1.7b_s0, cot]
+out_dir: results/m2/transfer_4b

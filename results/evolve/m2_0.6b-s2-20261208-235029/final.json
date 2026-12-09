@@ -1,0 +1,402 @@
+{
+ "run_id": "m2_0.6b-s2-20261208-235029",
+ "generations": 5,
+ "cost_metric": "calls",
+ "val_tasks": [
+  "gsm_hard-0018",
+  "gsm_hard-0052",
+  "gsm_hard-0061",
+  "gsm_hard-0063",
+  "gsm_hard-0084",
+  "gsm_hard-0123",
+  "gsm_hard-0129",
+  "gsm_hard-0143",
+  "gsm_hard-0146",
+  "gsm_hard-0166",
+  "gsm_hard-0170",
+  "gsm_hard-0176",
+  "gsm_hard-0200",
+  "gsm_hard-0209",
+  "gsm_hard-0227",
+  "gsm_hard-0229",
+  "gsm_hard-0242",
+  "gsm_hard-0252",
+  "gsm_hard-0263",
+  "gsm_hard-0277",
+  "gsm_hard-0280",
+  "gsm_hard-0287",
+  "gsm_hard-0292",
+  "gsm_hard-0338",
+  "gsm_hard-0397",
+  "gsm_hard-0402",
+  "gsm_hard-0422",
+  "gsm_hard-0431",
+  "gsm_hard-0463",
+  "gsm_hard-0467",
+  "gsm_hard-0483",
+  "gsm_hard-0488",
+  "gsm_hard-0498",
+  "gsm_hard-0506",
+  "gsm_hard-0518",
+  "gsm_hard-0529",
+  "gsm_hard-0534",
+  "gsm_hard-0539",
+  "gsm_hard-0542",
+  "gsm_hard-0573",
+  "gsm_hard-0579",
+  "gsm_hard-0580",
+  "gsm_hard-0581",
+  "gsm_hard-0582",
+  "gsm_hard-0594",
+  "gsm_hard-0624",
+  "gsm_hard-0630",
+  "gsm_hard-0656",
+  "gsm_hard-0669",
+  "gsm_hard-0677",
+  "gsm_hard-0691",
+  "gsm_hard-0714",
+  "gsm_hard-0718",
+  "gsm_hard-0729",
+  "gsm_hard-0742",
+  "gsm_hard-0745",
+  "gsm_hard-0754",
+  "gsm_hard-0768",
+  "gsm_hard-0788",
+  "gsm_hard-0791",
+  "gsm_hard-0801",
+  "gsm_hard-0808",
+  "gsm_hard-0838",
+  "gsm_hard-0839",
+  "gsm_hard-0849",
+  "gsm_hard-0854",
+  "gsm_hard-0861",
+  "gsm_hard-0903",
+  "gsm_hard-0914",
+  "gsm_hard-0924",
+  "gsm_hard-0939",
+  "gsm_hard-0952",
+  "gsm_hard-0955",
+  "gsm_hard-0972",
+  "gsm_hard-0980",
+  "gsm_hard-1025",
+  "gsm_hard-1027",
+  "gsm_hard-1038",
+  "gsm_hard-1040",
+  "gsm_hard-1046",
+  "gsm_hard-1060",
+  "gsm_hard-1068",
+  "gsm_hard-1074",
+  "gsm_hard-1120",
+  "gsm_hard-1133",
+  "gsm_hard-1134",
+  "gsm_hard-1138",
+  "gsm_hard-1145",
+  "gsm_hard-1197",
+  "gsm_hard-1198",
+  "gsm_hard-1210",
+  "gsm_hard-1217",
+  "gsm_hard-1231",
+  "gsm_hard-1235",
+  "gsm_hard-1260",
+  "gsm_hard-1264",
+  "gsm_hard-1268",
+  "gsm_hard-1306",
+  "gsm_hard-1307",
+  "gsm_hard-1318"
+ ],
+ "claude_spend_usd": 0.0172735,
+ "harness_runs": 1520,
+ "best": {
+  "id": "g3-30",
+  "hash": "ed09fe107e0d5a04597046a53df5728d8963369f3f3ceb6efe3a1e4762f9e4ba",
+  "born": 3,
+  "operator": "classical_mutation",
+  "parents": [
+   "g0-5"
+  ],
+  "accuracy": 0.26666666666666666,
+  "cost": 1.0,
+  "fitness": {
+   "accuracy": 0.26666666666666666,
+   "mean_calls": 1.0,
+   "mean_tokens": 326.46666666666664,
+   "mean_latency_s": 1.6514318361257514,
+   "n_tasks": 15,
+   "rounds": 1
+  },
+  "rank": 0,
+  "crowding": null,
+  "feasible": true,
+  "phenotype": "b3796db47705",
+  "track_accuracy": 0.3333333333333333,
+  "genotype": {
+   "name": "g3-30",
+   "params": {
+    "temperature": 0.0,
+    "max_tokens": 1024,
+    "max_calls": 6
+   },
+   "body": {
+    "type": "retry",
+    "max_retries": 2,
+    "note": "Your previous attempt was judged wrong.\nPrevious attempt:\n{draft}\n\nReflection:\n{feedback}\n\nUse the reflection to avoid the same mistake.",
+    "body": {
+     "type": "seq",
+     "steps": [
+      {
+       "type": "verify",
+       "method": "model",
+       "max_tokens": 512,
+       "prompt": "Problem: {question}\n\nProposed solution:\n{draft}\n\nCheck every step of the solution. If there is a mistake, say in one or two\nsentences what is wrong and how to fix it.\nEnd with 'VERDICT: CORRECT' or 'VERDICT: INCORRECT'."
+      },
+      {
+       "type": "cot",
+       "new_conversation": true,
+       "prompt": "Solve the following problem. Think step by step.\n\nProblem: {question}\n\n{answer_format}"
+      }
+     ]
+    }
+   }
+  },
+  "val": {
+   "accuracy": 0.28,
+   "mean_calls": 1.0,
+   "mean_tokens": 355.34,
+   "mean_latency_s": 1.9853411520796362,
+   "n_tasks": 100,
+   "rounds": 1
+  }
+ },
+ "front": [
+  {
+   "id": "g5-45",
+   "hash": "cc73c84de5800215c2cedf88d48bdf3cf7ccdc9ff3bbbc38d1cb5e99964138d7",
+   "born": 5,
+   "operator": "llm_mutation",
+   "parents": [
+    "g4-37"
+   ],
+   "accuracy": 0.4,
+   "cost": 6.266666666666667,
+   "fitness": {
+    "accuracy": 0.4,
+    "mean_calls": 6.266666666666667,
+    "mean_tokens": 3491.0,
+    "mean_latency_s": 8.097656655614264,
+    "n_tasks": 15,
+    "rounds": 1
+   },
+   "rank": 0,
+   "crowding": null,
+   "feasible": true,
+   "phenotype": "d10c5fad4cd7",
+   "track_accuracy": 0.4,
+   "genotype": {
+    "name": "g5-45",
+    "params": {
+     "temperature": 0.0,
+     "max_tokens": 1024,
+     "max_calls": 8
+    },
+    "body": {
+     "type": "retry",
+     "max_retries": 2,
+     "note": "Your previous program was judged wrong.\nPrevious attempt:\n{draft}\n\nReview:\n{feedback}\n\nWrite a corrected Python program. Re-read the problem, use only numbers stated in it, and make sure each relation is a formula.",
+     "body": {
+      "type": "seq",
+      "steps": [
+       {
+        "type": "run_python",
+        "max_turns": 3,
+        "final_from_stdout": true,
+        "new_conversation": true,
+        "observation": "Here is the output of your program:\n{result}\n\nCheck that the printed value answers exactly what the question asks (the right quantity, not an intermediate one, and a sensible size). If it does, reply with the same code once more and 'Final answer: <number>'. If not, fix the code in one ```python block.",
+        "prompt": "Write a Python program that computes the answer to this problem.\nPut the code in one ```python block.\nRules: assign every number from the problem to a variable with a plain numeric literal (no undefined names). Use only the numbers stated in the problem and write each relation as a formula. Do not invent numbers. Words like 'times', 'minus', 'more than' map directly to * , -, + in that order. Percent means divide by 100. The program must end with exactly one print(...) of the bare number, with no text or labels.\n\nProblem: {question}"
+       },
+       {
+        "type": "verify",
+        "method": "model",
+        "max_tokens": 512,
+        "prompt": "Problem: {question}\n\nProposed program and output:\n{result}\n\nCheck whether the program uses only the numbers in the problem, translates each relation correctly, and prints the quantity the question asks for. In one or two sentences say what is wrong and how to fix it.\nEnd with 'VERDICT: CORRECT' or 'VERDICT: INCORRECT'."
+       }
+      ]
+     }
+    }
+   },
+   "val": {
+    "accuracy": 0.21,
+    "mean_calls": 6.35,
+    "mean_tokens": 3332.78,
+    "mean_latency_s": 6.98974816044094,
+    "n_tasks": 100,
+    "rounds": 1
+   }
+  },
+  {
+   "id": "g4-34",
+   "hash": "eeaee8a49a879d47c37ae798ff7fa496b813b63978509d04ab03be11154645ea",
+   "born": 4,
+   "operator": "llm_mutation",
+   "parents": [
+    "g0-3"
+   ],
+   "accuracy": 0.3,
+   "cost": 5.933333333333334,
+   "fitness": {
+    "accuracy": 0.3,
+    "mean_calls": 5.933333333333334,
+    "mean_tokens": 1738.2333333333333,
+    "mean_latency_s": 5.235966161102988,
+    "n_tasks": 15,
+    "rounds": 2
+   },
+   "rank": 0,
+   "crowding": 2.0,
+   "feasible": true,
+   "phenotype": "f388cc374861",
+   "track_accuracy": 0.2,
+   "genotype": {
+    "name": "g4-34",
+    "params": {
+     "temperature": 0.0,
+     "max_tokens": 768,
+     "max_calls": 8
+    },
+    "body": {
+     "type": "sample_n",
+     "n": 3,
+     "temperature": 0.7,
+     "body": {
+      "type": "run_python",
+      "max_turns": 2,
+      "final_from_stdout": true,
+      "timeout_s": 10.0,
+      "memory_mb": 512,
+      "temperature": 0.5,
+      "max_tokens": 768,
+      "prompt": "Write a Python program that computes the answer to this problem.\nPut the code in one ```python block. The program must print only the final answer.\n\nProblem: {question}",
+      "observation": "The program printed:\n{result}\nIf this is not the correct final answer, fix the program and output a new ```python block. Otherwise print only the final answer."
+     }
+    }
+   },
+   "val": {
+    "accuracy": 0.28,
+    "mean_calls": 5.95,
+    "mean_tokens": 1836.93,
+    "mean_latency_s": 5.618556348284474,
+    "n_tasks": 100,
+    "rounds": 1
+   }
+  },
+  {
+   "id": "g3-30",
+   "hash": "ed09fe107e0d5a04597046a53df5728d8963369f3f3ceb6efe3a1e4762f9e4ba",
+   "born": 3,
+   "operator": "classical_mutation",
+   "parents": [
+    "g0-5"
+   ],
+   "accuracy": 0.26666666666666666,
+   "cost": 1.0,
+   "fitness": {
+    "accuracy": 0.26666666666666666,
+    "mean_calls": 1.0,
+    "mean_tokens": 326.46666666666664,
+    "mean_latency_s": 1.6514318361257514,
+    "n_tasks": 15,
+    "rounds": 1
+   },
+   "rank": 0,
+   "crowding": null,
+   "feasible": true,
+   "phenotype": "b3796db47705",
+   "track_accuracy": 0.3333333333333333,
+   "genotype": {
+    "name": "g3-30",
+    "params": {
+     "temperature": 0.0,
+     "max_tokens": 1024,
+     "max_calls": 6
+    },
+    "body": {
+     "type": "retry",
+     "max_retries": 2,
+     "note": "Your previous attempt was judged wrong.\nPrevious attempt:\n{draft}\n\nReflection:\n{feedback}\n\nUse the reflection to avoid the same mistake.",
+     "body": {
+      "type": "seq",
+      "steps": [
+       {
+        "type": "verify",
+        "method": "model",
+        "max_tokens": 512,
+        "prompt": "Problem: {question}\n\nProposed solution:\n{draft}\n\nCheck every step of the solution. If there is a mistake, say in one or two\nsentences what is wrong and how to fix it.\nEnd with 'VERDICT: CORRECT' or 'VERDICT: INCORRECT'."
+       },
+       {
+        "type": "cot",
+        "new_conversation": true,
+        "prompt": "Solve the following problem. Think step by step.\n\nProblem: {question}\n\n{answer_format}"
+       }
+      ]
+     }
+    }
+   },
+   "val": {
+    "accuracy": 0.28,
+    "mean_calls": 1.0,
+    "mean_tokens": 355.34,
+    "mean_latency_s": 1.9853411520796362,
+    "n_tasks": 100,
+    "rounds": 1
+   }
+  },
+  {
+   "id": "g5-44",
+   "hash": "d4df2055518bdba5f5f5f8dc96efdb4db602ac9092091148561bfc07a4a10432",
+   "born": 5,
+   "operator": "llm_mutation",
+   "parents": [
+    "g2-22"
+   ],
+   "accuracy": 0.26666666666666666,
+   "cost": 1.0,
+   "fitness": {
+    "accuracy": 0.26666666666666666,
+    "mean_calls": 1.0,
+    "mean_tokens": 306.6,
+    "mean_latency_s": 0.9773325140665595,
+    "n_tasks": 15,
+    "rounds": 1
+   },
+   "rank": 0,
+   "crowding": null,
+   "feasible": true,
+   "phenotype": "c518e275ed3e",
+   "track_accuracy": 0.3333333333333333,
+   "genotype": {
+    "name": "g5-44",
+    "params": {
+     "temperature": 0.0,
+     "max_tokens": 768,
+     "max_calls": 1
+    },
+    "body": {
+     "type": "run_python",
+     "max_turns": 1,
+     "final_from_stdout": true,
+     "prompt": "Write a Python program that computes the answer to this problem.\nPut the code in one ```python block.\nRules: first restate each quantity in the problem as a variable with a plain numeric literal (no undefined names). Read every relation literally: 'N times more' means N times the base value, 'X% of' means X/100 times the base. Use only the numbers stated in the problem and write each relation as a formula. The program must end with exactly one print(...) of the bare number, with no text or labels.\n\nProblem: {question}"
+    }
+   },
+   "val": {
+    "accuracy": 0.25,
+    "mean_calls": 1.0,
+    "mean_tokens": 315.28,
+    "mean_latency_s": 1.0432622967392673,
+    "n_tasks": 100,
+    "rounds": 1
+   }
+  }
+ ],
+ "baselines": [],
+ "best_baseline": null,
+ "beats_best_baseline": null
+}

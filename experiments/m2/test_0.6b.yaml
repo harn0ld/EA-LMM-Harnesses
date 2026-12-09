@@ -1,0 +1,25 @@
+# M2 (issues #12, #17): evolved 0.6B winner, and the best 1.7B winner transferred to 0.6B,
+# vs the hand-made harnesses on GSM-Hard test, Qwen3 0.6B. Same protocol as RQ1; the six
+# hand-made harnesses are reused from results/rq1.
+#
+#   uv run python experiments/rq1.py experiments/m2/test_0.6b.yaml [--analyze]
+#
+# Winner per 0.6B evolution run (selected on val):
+#   seed 0   g0-2   identical to the hand-made `cot` -> reported as cot
+#   seed 1   g0-3   identical to the hand-made `pot` -> reported as pot
+#   seed 2   g3-30  retry(verify by model, then CoT) -> evo_0.6b_s2
+# Transfer: evo_1.7b_s0 = 1.7B pilot winner g1-13 (best 1.7B winner on val).
+name: m2_test_0.6b
+dataset: gsm_hard
+split: test
+models: [qwen3:0.6b]
+harnesses: [zero_shot, cot, pot, react_python, reflexion, plan_and_execute,
+            evo_0.6b_s2, evo_1.7b_s0]
+harness_files:
+  evo_0.6b_s2: results/evolve/m2_0.6b-s2-20261208-235029/best.yaml
+  evo_1.7b_s0: results/evolve/pilot_1.7b-s0-20261207-180805/best.yaml
+reuse_runs: [results/rq1/runs.jsonl]
+contrasts:
+  - [evo_0.6b_s2, best_handmade]
+  - [evo_1.7b_s0, best_handmade]
+out_dir: results/m2/test_0.6b

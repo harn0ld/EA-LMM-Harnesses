@@ -269,3 +269,58 @@ def test_run_record_format_is_resume_compatible(tmp_path):
                        "time_s", "error", "timestamp", "trace"]
     full = rq1.load_config(ROOT / "experiments" / "rq1.yaml")
     assert (full["temperature"], full["n_samples"], full["seed_base"], full["seed_stride"]) == (0.7, 4, 0, 1000)
+
+
+# --- M2 extensions: harness files, reused runs, contrasts -----------------------------
+
+M2_CONFIGS = sorted((ROOT / "experiments" / "m2").glob("*.yaml"))
+
+
+@pytest.mark.parametrize("path", M2_CONFIGS, ids=lambda p: p.stem)
+def test_m2_configs_load_every_genotype(path):
+    cfg = rq1.load_config(path)
+    for h in cfg["harnesses"]:
+        g = rq1.sampled_genotype(h, float(cfg["temperature"]), cfg["harness_files"])
+        assert g["params"]["temperature"] == cfg["temperature"]
+        # per-call seeds of different samples never collide
+        assert cfg["seed_stride"] > g["params"]["max_calls"]
+    assert set(cfg["harness_files"]) <= set(cfg["harnesses"])
+    for a, b in cfg["contrasts"]:
+        assert a in cfg["harnesses"] and (b in cfg["harnesses"] or b == rq1.BEST_HANDMADE)
+    for p in cfg["reuse_runs"]:
+        assert cfg["out_dir"] != str(Path(p).parent), "reused runs must not be this config's own log"
+
+
+def test_equal_budget_baselines_use_three_calls():
+    for name in ("best_of_3", "self_consistency_3"):
+        g = rq1.sampled_genotype(name, 0.7, {name: f"experiments/m2/harnesses/{name}.yaml"})
+        assert g["params"]["max_calls"] == 3
+
+
+def test_harness_file_runs_and_reused_runs_are_skipped(tmp_path):
+    base = tmp_path / "base"
+    rq1.run(small_cfg(models=["m-small"], harnesses=["cot"]), TASKS, base, CountingBackend(), sandbox=fake_sandbox)
+    files = {"sc3": "experiments/m2/harnesses/self_consistency_3.yaml"}
+    cfg = small_cfg(models=["m-small"], harnesses=["cot", "sc3"], harness_files=files,
+                    reuse_runs=[str(base / "runs.jsonl")], contrasts=[["sc3", "best_handmade"]])
+    backend = CountingBackend()
+    out = tmp_path / "m2"
+    stats = rq1.run(cfg, TASKS, out, backend, sandbox=fake_sandbox)
+    own = read(out / "runs.jsonl")
+    assert {r["harness"] for r in own} == {"sc3"}            # cot came from the reused log
+    assert stats["skipped"] == len(TASKS) * 2 and stats["done"] == len(TASKS) * 2
+    assert all(r["calls"] == 3 for r in own)
+    rows = rq1.analyze(cfg, out, tasks=TASKS)
+    assert {r["harness"] for r in rows} == {"cot", "sc3"}
+    md = (out / "summary.md").read_text()
+    assert "## Contrasts" in md and "| m-small | sc3 | cot |" in md
+
+
+def test_contrast_best_handmade_ignores_non_baselines():
+    rows = [{"model": "m", "harness": h, "pass@1": p, "mean_calls": 1.0}
+            for h, p in [("cot", 0.4), ("pot", 0.5), ("evo", 0.9), ("sc", 0.95)]]
+    runs = [{"model": "m", "harness": h, "task_id": f"t{i}", "sample": 0, "correct": bool(i % 2)}
+            for h in ("cot", "pot", "evo", "sc") for i in range(4)]
+    cfg = {"contrasts": [["evo", "best_handmade"]], "bootstrap": {"B": 50, "alpha": 0.05, "seed": 0}}
+    (c,) = rq1.contrasts(runs, rows, cfg)
+    assert (c["a"], c["b"]) == ("evo", "pot")

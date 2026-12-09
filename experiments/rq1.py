@@ -24,6 +24,15 @@ the current `eval.score` (the run-time `correct` field is ignored unless
                             colour = model, marker = harness
 Uses the test split only for evaluation: nothing here tunes or selects harnesses.
 
+M2 reuses this runner (experiments/m2/*.yaml):
+  harness_files    {name: path} genotypes loaded from YAML (evolved winners, best-of-N,
+                   self-consistency) instead of experiments/harnesses/<name>.yaml
+  reuse_runs       other runs.jsonl files made with the same protocol (e.g. results/rq1):
+                   their (model, harness, task, sample) keys count as done and their runs
+                   join the analysis, so the hand-made baselines are not run twice
+  contrasts        [[a, b], ...] pass@1 differences a - b per model, paired bootstrap;
+                   b = "best_handmade" is the best of the six hand-made harnesses on that model
+
 Sampling caveat: every harness runs at T = `temperature` (0.7) for all n samples, so
 pass@1 is the expected single-sample accuracy at T = 0.7, not the accuracy of each
 harness at its own (T = 0) setting.
@@ -47,6 +56,7 @@ from eval import Task, load_split, score
 from eval.metrics import paired_bootstrap_diff, per_task_pass_at_k, summarize, task_counts
 from harness import run_harness
 from harness.baselines import NAMES, load
+from harness.dsl import load_genotype
 from harness import util
 from harness.calllog import CallLogger
 from harness.client import ModelClient
@@ -70,7 +80,12 @@ DEFAULTS: dict[str, Any] = {
     "retry_errors": True,
     "max_consecutive_errors": 10,
     "out_dir": "results/rq1",
+    "harness_files": {},
+    "reuse_runs": [],
+    "contrasts": [],
 }
+
+BEST_HANDMADE = "best_handmade"
 
 
 TEMPERATURE_CAVEAT = (
@@ -87,9 +102,17 @@ def sample_seed(cfg: dict[str, Any], sample: int) -> int:
     return int(cfg["seed_base"]) + sample * int(cfg["seed_stride"])
 
 
-def sampled_genotype(name: str, temperature: float) -> dict[str, Any]:
-    """Baseline genotype with every call at `temperature` (replaces params.temperature)."""
-    g = copy.deepcopy(load(name))
+def sampled_genotype(name: str, temperature: float, files: dict[str, str] | None = None) -> dict[str, Any]:
+    """Genotype with every call at `temperature` (replaces params.temperature).
+
+    `name` is a hand-made baseline unless `files` maps it to a genotype YAML (relative
+    paths resolve against the repo root).
+    """
+    if files and name in files:
+        p = Path(files[name])
+        g = load_genotype(p if p.is_absolute() else ROOT / p)
+    else:
+        g = copy.deepcopy(load(name))
     g.setdefault("params", {})["temperature"] = temperature
     return g
 
@@ -113,6 +136,23 @@ def read_runs(path: Path) -> list[dict[str, Any]]:
                 continue
             latest[run_key(r)] = r
     return list(latest.values())
+
+
+def reused_runs(cfg: dict[str, Any]) -> list[dict[str, Any]]:
+    """Runs from `reuse_runs` files for the configured models and harnesses."""
+    models, harnesses = set(cfg["models"]), set(cfg["harnesses"])
+    out = []
+    for p in cfg.get("reuse_runs") or []:
+        path = Path(p) if Path(p).is_absolute() else ROOT / p
+        out += [r for r in read_runs(path) if r["model"] in models and r["harness"] in harnesses]
+    return out
+
+
+def all_runs(cfg: dict[str, Any], out: Path) -> list[dict[str, Any]]:
+    """Reused runs plus this config's own runs; on a key clash the own run wins."""
+    merged = {run_key(r): r for r in reused_runs(cfg)}
+    merged.update({run_key(r): r for r in read_runs(out / "runs.jsonl")})
+    return list(merged.values())
 
 
 # --- model access ---------------------------------------------------------------------
@@ -179,8 +219,9 @@ def run(
     (out / "config.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
     runs_path = out / "runs.jsonl"
     done = {run_key(r) for r in read_runs(runs_path) if not (cfg["retry_errors"] and r.get("error"))}
+    done |= {run_key(r) for r in reused_runs(cfg) if not r.get("error")}
     logger = CallLogger(out / "calls.jsonl")
-    genotypes = {h: sampled_genotype(h, float(cfg["temperature"])) for h in cfg["harnesses"]}
+    genotypes = {h: sampled_genotype(h, float(cfg["temperature"]), cfg["harness_files"]) for h in cfg["harnesses"]}
     n_samples = int(cfg["n_samples"])
     stats = {"done": 0, "skipped": 0, "errors": 0}
     consecutive_errors = 0
@@ -284,7 +325,7 @@ def analyze(cfg: dict[str, Any], out: Path, *, runs: list[dict[str, Any]] | None
     Correctness is re-scored from each run's answer text with the current scorer
     (`rescore`; tasks default to the configured split) unless `use_stored`.
     """
-    runs = read_runs(out / "runs.jsonl") if runs is None else runs
+    runs = all_runs(cfg, out) if runs is None else runs
     models, harnesses = list(cfg["models"]), list(cfg["harnesses"])
     runs = [r for r in runs if r["model"] in models and r["harness"] in harnesses]
     if not runs:
@@ -310,8 +351,10 @@ def analyze(cfg: dict[str, Any], out: Path, *, runs: list[dict[str, Any]] | None
 
     write_csv(rows, ks, out / "summary.csv")
     effects = harness_effects(runs, rows, bs)
-    write_markdown(rows, ks, effects, cfg, out / "summary.md", changes=changes, use_stored=use_stored)
-    plot_acc_vs_cost(rows, models, harnesses, out / "acc_vs_cost.png")
+    diffs = contrasts(runs, rows, cfg)
+    write_markdown(rows, ks, effects, cfg, out / "summary.md", changes=changes, use_stored=use_stored,
+                   contrast_rows=diffs)
+    plot_acc_vs_cost(rows, models, harnesses, out / "acc_vs_cost.png", title=cfg["name"])
     return rows
 
 
@@ -333,6 +376,34 @@ def harness_effects(runs: list[dict[str, Any]], rows: list[dict[str, Any]], bs: 
         d, lo, hi = paired_bootstrap_diff(a, b, B=int(bs["B"]), alpha=float(bs["alpha"]), seed=int(bs["seed"]))
         out.append({"model": model, "best": best["harness"], "worst": worst["harness"],
                     "diff": d, "lo": lo, "hi": hi, "tasks": len(common)})
+    return out
+
+
+def contrasts(runs: list[dict[str, Any]], rows: list[dict[str, Any]], cfg: dict[str, Any]) -> list[dict[str, Any]]:
+    """Per model and configured pair (a, b): pass@1 of a minus b, paired bootstrap over common tasks.
+
+    b = "best_handmade" picks the hand-made baseline with the highest pass@1 on that model
+    (chosen on test, so the contrast is conservative for a).
+    """
+    bs = cfg["bootstrap"]
+    out = []
+    for model in dict.fromkeys(r["model"] for r in rows):
+        mrows = {r["harness"]: r for r in rows if r["model"] == model}
+        for a, b in cfg.get("contrasts") or []:
+            if b == BEST_HANDMADE:
+                hand = [mrows[h] for h in NAMES if h in mrows]
+                if not hand:
+                    continue
+                b = max(hand, key=lambda r: r["pass@1"])["harness"]
+            if a not in mrows or b not in mrows or a == b:
+                continue
+            per = {h: per_task_pass_at_k(task_counts(r for r in runs if r["model"] == model and r["harness"] == h), 1)
+                   for h in (a, b)}
+            common = sorted(set(per[a]) & set(per[b]))
+            d, lo, hi = paired_bootstrap_diff([per[a][t] for t in common], [per[b][t] for t in common],
+                                              B=int(bs["B"]), alpha=float(bs["alpha"]), seed=int(bs["seed"]))
+            out.append({"model": model, "a": a, "b": b, "diff": d, "lo": lo, "hi": hi, "tasks": len(common),
+                        "calls_a": mrows[a]["mean_calls"], "calls_b": mrows[b]["mean_calls"]})
     return out
 
 
@@ -375,11 +446,12 @@ def rescore_lines(changes: list[dict[str, Any]], use_stored: bool = False) -> li
     return lines
 
 
-def write_markdown(rows, ks, effects, cfg, path: Path, *, changes=(), use_stored: bool = False) -> None:
+def write_markdown(rows, ks, effects, cfg, path: Path, *, changes=(), use_stored: bool = False,
+                   contrast_rows=()) -> None:
     alpha = float(cfg["bootstrap"]["alpha"])
     ci = f"{round(100 * (1 - alpha))}% CI"
     lines = [
-        f"# RQ1: hand-made harnesses on {cfg['dataset']}/{cfg['split']}",
+        f"# {cfg['name']}: harnesses on {cfg['dataset']}/{cfg['split']}",
         "",
         f"n = {cfg['n_samples']} samples per task at T = {cfg['temperature']} "
         f"(seed = {cfg['seed_base']} + sample x {cfg['seed_stride']}). pass@k: unbiased estimator, "
@@ -409,6 +481,16 @@ def write_markdown(rows, ks, effects, cfg, path: Path, *, changes=(), use_stored
         for e in effects:
             lines.append(f"| {e['model']} | {e['best']} | {e['worst']} | "
                          f"{e['diff']:+.3f} [{e['lo']:+.3f}, {e['hi']:+.3f}] | {e['tasks']} |")
+    if contrast_rows:
+        lines += ["", f"## Contrasts (pass@1, a minus b, paired bootstrap {ci})", "",
+                  "| Model | a | b | Difference [CI] | Calls a | Calls b | Tasks |", "|---|---|---|---:|---:|---:|---:|"]
+        for c in contrast_rows:
+            lines.append(f"| {c['model']} | {c['a']} | {c['b']} | {c['diff']:+.3f} [{c['lo']:+.3f}, {c['hi']:+.3f}] | "
+                         f"{c['calls_a']:.2f} | {c['calls_b']:.2f} | {c['tasks']} |")
+    if cfg.get("harness_files"):
+        lines += ["", "## Harness files", ""] + [f"- {h}: `{p}`" for h, p in cfg["harness_files"].items()]
+    if cfg.get("reuse_runs"):
+        lines += ["", "Runs reused from: " + ", ".join(f"`{p}`" for p in cfg["reuse_runs"])]
     lines += [""] + rescore_lines(list(changes), use_stored)
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
@@ -416,7 +498,7 @@ def write_markdown(rows, ks, effects, cfg, path: Path, *, changes=(), use_stored
 MARKERS = ["o", "s", "^", "D", "v", "P", "X", "*"]
 
 
-def plot_acc_vs_cost(rows, models, harnesses, path: Path) -> None:
+def plot_acc_vs_cost(rows, models, harnesses, path: Path, title: str = "rq1") -> None:
     import matplotlib
 
     matplotlib.use("Agg")
@@ -443,7 +525,7 @@ def plot_acc_vs_cost(rows, models, harnesses, path: Path) -> None:
     handles = [Line2D([], [], color=cmap[m], marker="o", ls="", label=m) for m in models]
     handles += [Line2D([], [], color="0.3", marker=mmap[h], ls="", label=h) for h in harnesses]
     fig.legend(handles=handles, loc="center left", bbox_to_anchor=(1.0, 0.5), frameon=False)
-    fig.suptitle("RQ1: accuracy vs cost of hand-made harnesses (GSM-Hard test)")
+    fig.suptitle(f"{title}: accuracy vs cost per harness")
     fig.tight_layout()
     fig.savefig(path, dpi=150, bbox_inches="tight")
     plt.close(fig)

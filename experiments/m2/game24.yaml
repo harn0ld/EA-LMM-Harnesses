@@ -1,0 +1,15 @@
+# M2 (issue #17, RQ5): the best 1.7B winner (pilot g1-13, evolved on GSM-Hard) vs CoT on
+# Game of 24 test (100 puzzles), Qwen3 1.7B, n = 4 at T = 0.7. Neither harness has seen
+# this task. Scoring: eval.score checks the final expression (each number once, = 24).
+#
+#   uv run python experiments/rq1.py experiments/m2/game24.yaml [--analyze]
+name: m2_game24
+dataset: game24
+split: test
+models: [qwen3:1.7b]
+harnesses: [cot, evo_1.7b_s0]
+harness_files:
+  evo_1.7b_s0: results/evolve/pilot_1.7b-s0-20261207-180805/best.yaml
+contrasts:
+  - [evo_1.7b_s0, cot]
+out_dir: results/m2/game24

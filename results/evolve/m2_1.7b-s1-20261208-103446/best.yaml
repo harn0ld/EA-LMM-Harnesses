@@ -1,0 +1,31 @@
+name: g4-34
+params:
+  temperature: 0.0
+  max_tokens: 768
+  max_calls: 1
+body:
+  type: seq
+  steps:
+  - type: retry
+    body:
+      type: sample_n
+      body:
+        type: run_python
+        max_turns: 1
+        final_from_stdout: true
+        observation: 'Here is the output of your program:
+
+          {result}
+
+
+          Problem: {question}'
+        prompt: 'Write a Python program that computes the answer to this problem.
+
+          Read every sentence carefully and translate each quantity into a variable. Put the code in one
+          ```python block. The program must print only the final answer.
+
+
+          Problem: {question}'
+      n: 3
+    max_retries: 2
+  - type: vote

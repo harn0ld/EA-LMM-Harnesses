@@ -1,0 +1,305 @@
+{
+ "run_id": "m2_1.7b-s1-20261208-103446",
+ "generations": 5,
+ "cost_metric": "calls",
+ "val_tasks": [
+  "gsm_hard-0018",
+  "gsm_hard-0052",
+  "gsm_hard-0061",
+  "gsm_hard-0063",
+  "gsm_hard-0084",
+  "gsm_hard-0123",
+  "gsm_hard-0129",
+  "gsm_hard-0143",
+  "gsm_hard-0146",
+  "gsm_hard-0166",
+  "gsm_hard-0170",
+  "gsm_hard-0176",
+  "gsm_hard-0200",
+  "gsm_hard-0209",
+  "gsm_hard-0227",
+  "gsm_hard-0229",
+  "gsm_hard-0242",
+  "gsm_hard-0252",
+  "gsm_hard-0263",
+  "gsm_hard-0277",
+  "gsm_hard-0280",
+  "gsm_hard-0287",
+  "gsm_hard-0292",
+  "gsm_hard-0338",
+  "gsm_hard-0397",
+  "gsm_hard-0402",
+  "gsm_hard-0422",
+  "gsm_hard-0431",
+  "gsm_hard-0463",
+  "gsm_hard-0467",
+  "gsm_hard-0483",
+  "gsm_hard-0488",
+  "gsm_hard-0498",
+  "gsm_hard-0506",
+  "gsm_hard-0518",
+  "gsm_hard-0529",
+  "gsm_hard-0534",
+  "gsm_hard-0539",
+  "gsm_hard-0542",
+  "gsm_hard-0573",
+  "gsm_hard-0579",
+  "gsm_hard-0580",
+  "gsm_hard-0581",
+  "gsm_hard-0582",
+  "gsm_hard-0594",
+  "gsm_hard-0624",
+  "gsm_hard-0630",
+  "gsm_hard-0656",
+  "gsm_hard-0669",
+  "gsm_hard-0677",
+  "gsm_hard-0691",
+  "gsm_hard-0714",
+  "gsm_hard-0718",
+  "gsm_hard-0729",
+  "gsm_hard-0742",
+  "gsm_hard-0745",
+  "gsm_hard-0754",
+  "gsm_hard-0768",
+  "gsm_hard-0788",
+  "gsm_hard-0791",
+  "gsm_hard-0801",
+  "gsm_hard-0808",
+  "gsm_hard-0838",
+  "gsm_hard-0839",
+  "gsm_hard-0849",
+  "gsm_hard-0854",
+  "gsm_hard-0861",
+  "gsm_hard-0903",
+  "gsm_hard-0914",
+  "gsm_hard-0924",
+  "gsm_hard-0939",
+  "gsm_hard-0952",
+  "gsm_hard-0955",
+  "gsm_hard-0972",
+  "gsm_hard-0980",
+  "gsm_hard-1025",
+  "gsm_hard-1027",
+  "gsm_hard-1038",
+  "gsm_hard-1040",
+  "gsm_hard-1046",
+  "gsm_hard-1060",
+  "gsm_hard-1068",
+  "gsm_hard-1074",
+  "gsm_hard-1120",
+  "gsm_hard-1133",
+  "gsm_hard-1134",
+  "gsm_hard-1138",
+  "gsm_hard-1145",
+  "gsm_hard-1197",
+  "gsm_hard-1198",
+  "gsm_hard-1210",
+  "gsm_hard-1217",
+  "gsm_hard-1231",
+  "gsm_hard-1235",
+  "gsm_hard-1260",
+  "gsm_hard-1264",
+  "gsm_hard-1268",
+  "gsm_hard-1306",
+  "gsm_hard-1307",
+  "gsm_hard-1318"
+ ],
+ "claude_spend_usd": 0.018651499999999998,
+ "harness_runs": 1479,
+ "best": {
+  "id": "g4-34",
+  "hash": "7471cbba1711f9e162e2fb3b0cc6973e62591d29edaefe148789084909ebb1fa",
+  "born": 4,
+  "operator": "classical_crossover",
+  "parents": [
+   "g3-31",
+   "g2-17"
+  ],
+  "accuracy": 0.43333333333333335,
+  "cost": 1.0,
+  "fitness": {
+   "accuracy": 0.43333333333333335,
+   "mean_calls": 1.0,
+   "mean_tokens": 232.66666666666666,
+   "mean_latency_s": 1.602423412434291,
+   "n_tasks": 15,
+   "rounds": 2
+  },
+  "rank": 0,
+  "crowding": null,
+  "feasible": true,
+  "phenotype": "f7197088bd98",
+  "track_accuracy": 0.26666666666666666,
+  "genotype": {
+   "name": "g4-34",
+   "params": {
+    "temperature": 0.0,
+    "max_tokens": 768,
+    "max_calls": 1
+   },
+   "body": {
+    "type": "seq",
+    "steps": [
+     {
+      "type": "retry",
+      "body": {
+       "type": "sample_n",
+       "body": {
+        "type": "run_python",
+        "max_turns": 1,
+        "final_from_stdout": true,
+        "observation": "Here is the output of your program:\n{result}\n\nProblem: {question}",
+        "prompt": "Write a Python program that computes the answer to this problem.\nRead every sentence carefully and translate each quantity into a variable. Put the code in one ```python block. The program must print only the final answer.\n\nProblem: {question}"
+       },
+       "n": 3
+      },
+      "max_retries": 2
+     },
+     {
+      "type": "vote"
+     }
+    ]
+   }
+  },
+  "val": {
+   "accuracy": 0.47,
+   "mean_calls": 1.0,
+   "mean_tokens": 237.23,
+   "mean_latency_s": 1.8287170424615034,
+   "n_tasks": 100,
+   "rounds": 1
+  }
+ },
+ "front": [
+  {
+   "id": "g5-46",
+   "hash": "9e54d6f1acc3bc41b339c153f87f28c46a0b98ded637a32777c7046f227239e4",
+   "born": 5,
+   "operator": "llm_mutation",
+   "parents": [
+    "g4-34"
+   ],
+   "accuracy": 0.4666666666666667,
+   "cost": 3.6,
+   "fitness": {
+    "accuracy": 0.4666666666666667,
+    "mean_calls": 3.6,
+    "mean_tokens": 1078.0,
+    "mean_latency_s": 6.798150500065336,
+    "n_tasks": 15,
+    "rounds": 1
+   },
+   "rank": 0,
+   "crowding": null,
+   "feasible": true,
+   "phenotype": "30b8b3c63e45",
+   "track_accuracy": 0.26666666666666666,
+   "genotype": {
+    "name": "g5-46",
+    "params": {
+     "temperature": 0.0,
+     "max_tokens": 768,
+     "max_calls": 16
+    },
+    "body": {
+     "type": "seq",
+     "steps": [
+      {
+       "type": "retry",
+       "body": {
+        "type": "sample_n",
+        "body": {
+         "type": "run_python",
+         "max_turns": 1,
+         "final_from_stdout": true,
+         "observation": "Here is the output of your program:\n{result}\n\nProblem: {question}",
+         "prompt": "Write a Python program that computes the answer to this problem.\nRead every sentence carefully and translate each quantity into a variable. Put the code in one ```python block. The program must print only the final answer.\n\nProblem: {question}"
+        },
+        "n": 3
+       },
+       "max_retries": 2
+      },
+      {
+       "type": "vote"
+      }
+     ]
+    }
+   },
+   "val": {
+    "accuracy": 0.47,
+    "mean_calls": 3.06,
+    "mean_tokens": 731.42,
+    "mean_latency_s": 4.963801679590251,
+    "n_tasks": 100,
+    "rounds": 1
+   }
+  },
+  {
+   "id": "g4-34",
+   "hash": "7471cbba1711f9e162e2fb3b0cc6973e62591d29edaefe148789084909ebb1fa",
+   "born": 4,
+   "operator": "classical_crossover",
+   "parents": [
+    "g3-31",
+    "g2-17"
+   ],
+   "accuracy": 0.43333333333333335,
+   "cost": 1.0,
+   "fitness": {
+    "accuracy": 0.43333333333333335,
+    "mean_calls": 1.0,
+    "mean_tokens": 232.66666666666666,
+    "mean_latency_s": 1.602423412434291,
+    "n_tasks": 15,
+    "rounds": 2
+   },
+   "rank": 0,
+   "crowding": null,
+   "feasible": true,
+   "phenotype": "f7197088bd98",
+   "track_accuracy": 0.26666666666666666,
+   "genotype": {
+    "name": "g4-34",
+    "params": {
+     "temperature": 0.0,
+     "max_tokens": 768,
+     "max_calls": 1
+    },
+    "body": {
+     "type": "seq",
+     "steps": [
+      {
+       "type": "retry",
+       "body": {
+        "type": "sample_n",
+        "body": {
+         "type": "run_python",
+         "max_turns": 1,
+         "final_from_stdout": true,
+         "observation": "Here is the output of your program:\n{result}\n\nProblem: {question}",
+         "prompt": "Write a Python program that computes the answer to this problem.\nRead every sentence carefully and translate each quantity into a variable. Put the code in one ```python block. The program must print only the final answer.\n\nProblem: {question}"
+        },
+        "n": 3
+       },
+       "max_retries": 2
+      },
+      {
+       "type": "vote"
+      }
+     ]
+    }
+   },
+   "val": {
+    "accuracy": 0.47,
+    "mean_calls": 1.0,
+    "mean_tokens": 237.23,
+    "mean_latency_s": 1.8287170424615034,
+    "n_tasks": 100,
+    "rounds": 1
+   }
+  }
+ ],
+ "baselines": [],
+ "best_baseline": null,
+ "beats_best_baseline": null
+}

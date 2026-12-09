@@ -1,0 +1,14 @@
+name: g0-2
+params:
+  temperature: 0.0
+  max_tokens: 1024
+  max_calls: 1
+body:
+  type: cot
+  prompt: 'Solve the following problem. Think step by step.
+
+
+    Problem: {question}
+
+
+    {answer_format}'

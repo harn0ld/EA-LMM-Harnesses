@@ -1,0 +1,22 @@
+# Best-of-N (N = 3) with a format verifier (issue #13): three independent CoT samples,
+# the first one with a well-formed 'Final answer:' line wins. 3 model calls per task,
+# matched to the evolved 1.7B winner (pilot g1-13: 2.76 calls per task on val).
+name: best_of_3
+params:
+  temperature: 0.7
+  max_tokens: 1024
+  max_calls: 3
+body:
+  type: seq
+  steps:
+  - type: sample_n
+    n: 3
+    temperature: 0.7
+    body:
+      type: seq
+      steps:
+      - type: cot
+      - type: verify
+        method: format
+  - type: vote
+    method: first_ok

@@ -1,0 +1,54 @@
+name: m2_test_1.7b
+dataset: gsm_hard
+split: test
+models:
+- qwen3:1.7b
+harnesses:
+- zero_shot
+- cot
+- pot
+- react_python
+- reflexion
+- plan_and_execute
+- evo_1.7b_s0
+- evo_1.7b_s1
+- evo_1.7b_llm
+- best_of_3
+- self_consistency_3
+n_samples: 4
+temperature: 0.7
+seed_base: 0
+seed_stride: 1000
+ks:
+- 1
+- 4
+bootstrap:
+  B: 10000
+  alpha: 0.05
+  seed: 0
+retry_errors: true
+max_consecutive_errors: 10
+out_dir: results/m2/test_1.7b
+harness_files:
+  evo_1.7b_s0: results/evolve/pilot_1.7b-s0-20261207-180805/best.yaml
+  evo_1.7b_s1: results/evolve/m2_1.7b-s1-20261208-103446/best.yaml
+  evo_1.7b_llm: results/evolve/m2_1.7b_llm-s0-20261208-185451/best.yaml
+  best_of_3: experiments/m2/harnesses/best_of_3.yaml
+  self_consistency_3: experiments/m2/harnesses/self_consistency_3.yaml
+reuse_runs:
+- results/rq1/runs.jsonl
+contrasts:
+- - evo_1.7b_s0
+  - best_handmade
+- - evo_1.7b_s1
+  - best_handmade
+- - evo_1.7b_llm
+  - best_handmade
+- - evo_1.7b_s0
+  - best_of_3
+- - evo_1.7b_s0
+  - self_consistency_3
+- - self_consistency_3
+  - best_handmade
+- - best_of_3
+  - best_handmade

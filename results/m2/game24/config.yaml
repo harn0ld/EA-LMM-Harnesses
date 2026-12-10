@@ -1,0 +1,28 @@
+name: m2_game24
+dataset: game24
+split: test
+models:
+- qwen3:1.7b
+harnesses:
+- cot
+- evo_1.7b_s0
+n_samples: 4
+temperature: 0.7
+seed_base: 0
+seed_stride: 1000
+ks:
+- 1
+- 4
+bootstrap:
+  B: 10000
+  alpha: 0.05
+  seed: 0
+retry_errors: true
+max_consecutive_errors: 10
+out_dir: results/m2/game24
+harness_files:
+  evo_1.7b_s0: results/evolve/pilot_1.7b-s0-20261207-180805/best.yaml
+reuse_runs: []
+contrasts:
+- - evo_1.7b_s0
+  - cot

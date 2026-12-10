@@ -1,0 +1,3 @@
+model,harness,tasks,samples_min,samples_max,runs,errors,pass@1,pass@1_lo,pass@1_hi,pass@1_tasks,pass@4,pass@4_lo,pass@4_hi,pass@4_tasks,mean_calls,mean_prompt_tokens,mean_completion_tokens,mean_tokens,mean_sandbox_runs,mean_time_s,total_time_s
+qwen3:1.7b,cot,100,4,4,400,0,0.0025,0.0000,0.0075,100,0.0100,0.0000,0.0300,100,1.0000,81.1000,731.3300,812.4300,0.0000,11.7369,4694.7549
+qwen3:1.7b,evo_1.7b_s0,100,4,4,400,0,0.0125,0.0025,0.0275,100,0.0400,0.0100,0.0800,100,2.0000,906.4475,898.4250,1804.8725,1.0000,16.0830,6433.2095
